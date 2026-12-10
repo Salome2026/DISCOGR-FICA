@@ -201,6 +201,13 @@ export default function NuevoLanzamientoForm({ role, assignedArtists, onClose, o
       .catch(() => {});
   }, []);
 
+  // Un lanzamiento de Streamings lleva como artista al invitado del
+  // streaming (p. ej. "EL LAUTI" en La Juntada), que nunca va a estar en
+  // el roster asignado por Management — ahí el campo es texto libre y los
+  // asignados quedan solo como sugerencias. El servidor aplica la misma
+  // excepción (app/api/pm/releases/route.ts, checkArtistAssignment).
+  const artistIsFreeText = restrictedArtists === null || sello === "Streamings";
+
   function onSelloChange(v: string) {
     setSello(v);
     setSelloTouched(true);
@@ -1222,29 +1229,6 @@ export default function NuevoLanzamientoForm({ role, assignedArtists, onClose, o
         {tipo && (
           <>
             <div>
-              <label style={{ fontSize: 12.5, color: "var(--text-2)" }}>Artista</label>
-              {restrictedArtists === null ? (
-                <input
-                  value={artist}
-                  onChange={(e) => onArtistChange(e.target.value)}
-                  placeholder="Nombre del artista"
-                  style={missingStyle(!artist.trim())}
-                />
-              ) : restrictedArtists.length === 0 ? (
-                <p style={{ fontSize: 12.5, color: "var(--crit-ink)", margin: "4px 0 0" }}>
-                  No tenés artistas asignados — pedile a Management que te asigne uno.
-                </p>
-              ) : (
-                <select value={artist} onChange={(e) => onArtistChange(e.target.value)} style={missingStyle(!artist.trim())}>
-                  <option value="">Elegir...</option>
-                  {restrictedArtists.map((a) => (
-                    <option key={a} value={a}>{a}</option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            <div>
               <label style={{ fontSize: 12.5, color: "var(--text-2)" }}>Sello / unidad de negocio</label>
               <select
                 value={sello}
@@ -1273,6 +1257,40 @@ export default function NuevoLanzamientoForm({ role, assignedArtists, onClose, o
                 </select>
               </div>
             )}
+
+            <div>
+              <label style={{ fontSize: 12.5, color: "var(--text-2)" }}>Artista</label>
+              {artistIsFreeText ? (
+                <>
+                  <input
+                    value={artist}
+                    onChange={(e) => onArtistChange(e.target.value)}
+                    placeholder={sello === "Streamings" ? "Artista invitado al streaming" : "Nombre del artista"}
+                    list={restrictedArtists && restrictedArtists.length > 0 ? "artistas-asignados" : undefined}
+                    style={missingStyle(!artist.trim())}
+                  />
+                  {restrictedArtists && restrictedArtists.length > 0 && (
+                    <datalist id="artistas-asignados">
+                      {restrictedArtists.map((a) => (
+                        <option key={a} value={a} />
+                      ))}
+                    </datalist>
+                  )}
+                </>
+              ) : restrictedArtists!.length === 0 ? (
+                <p style={{ fontSize: 12.5, color: "var(--crit-ink)", margin: "4px 0 0" }}>
+                  No tenés artistas asignados — pedile a Management que te asigne uno.
+                  {" "}Si es un lanzamiento de un streaming, elegí &quot;Streamings&quot; en Sello y escribí el artista invitado.
+                </p>
+              ) : (
+                <select value={artist} onChange={(e) => onArtistChange(e.target.value)} style={missingStyle(!artist.trim())}>
+                  <option value="">Elegir...</option>
+                  {restrictedArtists!.map((a) => (
+                    <option key={a} value={a}>{a}</option>
+                  ))}
+                </select>
+              )}
+            </div>
 
             {tipo === "single" ? (
               <div>

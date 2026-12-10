@@ -34,12 +34,16 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ releases });
 }
 
-async function checkArtistAssignment(roles: string[], email: string, artist: string) {
+async function checkArtistAssignment(roles: string[], email: string, artist: string, sello: string | null) {
   if (roles.includes("artista") || roles.includes("representante")) {
     const assigned = await getAssignedArtists(email);
     return assigned.map((a) => a.toLowerCase()).includes(String(artist).toLowerCase());
   }
   if (roles.includes("project_manager")) {
+    // En un lanzamiento de Streamings el artista es el invitado al
+    // streaming, no alguien del roster del PM — la unidad es el streaming
+    // (ya validado como activo arriba), así que no se exige asignación.
+    if (sello === "Streamings") return true;
     return isArtistAssignedToPm(email, artist);
   }
   return true;
@@ -124,7 +128,7 @@ async function handleSingleCreate(
   if (youtubeUrl && youtubeUrl.trim() && !isValidYoutubeUrl(youtubeUrl)) {
     return NextResponse.json({ error: "El link de YouTube no tiene un formato válido." }, { status: 400 });
   }
-  if (!(await checkArtistAssignment(roles, email, artist))) {
+  if (!(await checkArtistAssignment(roles, email, artist, sello))) {
     return NextResponse.json({ error: "No tenés este artista asignado." }, { status: 403 });
   }
 
@@ -259,7 +263,7 @@ async function handleGroupedCreate(
       { status: 400 }
     );
   }
-  if (!(await checkArtistAssignment(roles, email, artist))) {
+  if (!(await checkArtistAssignment(roles, email, artist, sello))) {
     return NextResponse.json({ error: "No tenés este artista asignado." }, { status: 403 });
   }
 

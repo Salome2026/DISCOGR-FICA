@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import RequireRole from "@/app/components/RequireRole";
 import { ManagementShell } from "../_shared";
+import { streamingUnitId } from "@/lib/pmUnits";
 
 type ManagementArtistRow = { id: string; name: string; sello: string | null };
 type Assignment = { artistId: string; artistName: string; pmEmail: string; assignedBy: string; assignedAt: string };
@@ -242,6 +243,9 @@ function HistoryModal({ row, onClose }: { row: Row; onClose: () => void }) {
 
 function AsignacionesInner() {
   const [artists, setArtists] = useState<ManagementArtistRow[] | null>(null);
+  // Unidades de streaming (La Juntada, Sin Guion, ...) asignables igual que
+  // un artista: el PM que las tiene carga sus lanzamientos y abre su ficha.
+  const [streamings, setStreamings] = useState<string[] | null>(null);
   const [assignments, setAssignments] = useState<Assignment[] | null>(null);
   const [pms, setPms] = useState<Pm[] | null>(null);
   const [query, setQuery] = useState("");
@@ -251,6 +255,7 @@ function AsignacionesInner() {
 
   function load() {
     fetch("/api/management/artists").then((r) => r.json()).then((d) => setArtists(d.artists ?? []));
+    fetch("/api/streaming-projects").then((r) => r.json()).then((d) => setStreamings((d.projects ?? []).map((p: { name: string }) => p.name)));
     fetch("/api/management/pm-assignments").then((r) => r.json()).then((d) => setAssignments(d.assignments ?? []));
     fetch("/api/management/pms").then((r) => r.json()).then((d) => setPms(d.pms ?? []));
   }
@@ -258,12 +263,20 @@ function AsignacionesInner() {
   useEffect(load, []);
 
   const rows: Row[] = useMemo(() => {
-    if (!artists || !assignments) return [];
+    if (!artists || !assignments || !streamings) return [];
     const byId = new Map(assignments.map((a) => [a.artistId, a]));
-    return artists
-      .map((a) => ({ artistId: a.id, artistName: a.name, sello: a.sello, assignment: byId.get(a.id) ?? null }))
+    const byName = new Map(assignments.map((a) => [a.artistName.toLowerCase(), a]));
+    const artistRows: Row[] = artists.map((a) => ({ artistId: a.id, artistName: a.name, sello: a.sello, assignment: byId.get(a.id) ?? null }));
+    // Una unidad que ya fue asignada antes (con cualquier id) se reconoce
+    // por nombre, y la fila usa ese mismo id para que transferir/revocar
+    // actúen sobre la asignación existente.
+    const unitRows: Row[] = streamings.map((name) => {
+      const existing = byId.get(streamingUnitId(name)) ?? byName.get(name.toLowerCase()) ?? null;
+      return { artistId: existing?.artistId ?? streamingUnitId(name), artistName: name, sello: "Streamings", assignment: existing };
+    });
+    return [...unitRows, ...artistRows]
       .filter((r) => r.artistName.toLowerCase().includes(query.trim().toLowerCase()));
-  }, [artists, assignments, query]);
+  }, [artists, assignments, streamings, query]);
 
   const selectedRows = rows.filter((r) => selected.has(r.artistId));
 
@@ -276,7 +289,7 @@ function AsignacionesInner() {
     });
   }
 
-  if (!artists || !assignments || !pms) {
+  if (!artists || !assignments || !pms || !streamings) {
     return (
       <ManagementShell title="Asignaciones de PM" backHref="/panel/management">
         <p style={{ color: "var(--text-3)" }}>Cargando...</p>
@@ -290,7 +303,7 @@ function AsignacionesInner() {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar artista..."
+          placeholder="Buscar artista o unidad..."
           style={{ ...inputStyle, marginTop: 0, width: 260 }}
         />
         {selectedRows.length > 0 && (
@@ -305,7 +318,7 @@ function AsignacionesInner() {
           <thead>
             <tr style={{ textAlign: "left", color: "var(--text-3)", fontSize: 11.5, textTransform: "uppercase", letterSpacing: ".03em" }}>
               <th style={{ padding: "6px 10px", width: 32 }}></th>
-              <th style={{ padding: "6px 10px" }}>Artista</th>
+              <th style={{ padding: "6px 10px" }}>Artista / unidad</th>
               <th style={{ padding: "6px 10px" }}>Sello</th>
               <th style={{ padding: "6px 10px" }}>PM actual</th>
               <th style={{ padding: "6px 10px" }}>Acciones</th>

@@ -2,6 +2,7 @@ import { sql } from "@vercel/postgres";
 import { recordAudit, getAuditLog, type AuditEntry } from "@/lib/db/users";
 import { ensureArtistExists } from "@/lib/db/artists";
 import { hasPermission, type SessionUser } from "@/lib/permissions";
+import { isUnitId } from "@/lib/pmUnits";
 
 let ready: Promise<void> | null = null;
 
@@ -143,6 +144,10 @@ export async function listAllAssignments(): Promise<PmRosterAssignment[]> {
 // artist always gets a real row the moment it's assigned (the workspace
 // pages in lib/db/pmArtistWorkspace.ts depend on getArtist(id) resolving).
 // Records its own audit entry — every caller gets history for free.
+// Helpers puros de "unidades" en lib/pmUnits.ts (sin dependencia de la DB,
+// así la pantalla de Management puede importarlos del lado del cliente).
+export { isUnitId, streamingUnitId, UNIT_ID_PREFIX } from "@/lib/pmUnits";
+
 export async function upsertAssignment(
   input: { artistId: string; artistName: string; pmEmail: string; reason: string | null; skipArtistRegistry?: boolean },
   actorEmail: string
@@ -153,7 +158,7 @@ export async function upsertAssignment(
   // never get a row in `artists` — that table feeds artist pickers all over
   // the app (Tour Manager, releases, booking, legal...), and a unit showing
   // up there as a selectable "artist" would be a real, confusing bug.
-  if (!input.skipArtistRegistry) {
+  if (!input.skipArtistRegistry && !isUnitId(input.artistId)) {
     await ensureArtistExists(input.artistId, input.artistName, actorEmail);
   }
   const previous = await getAssignment(input.artistId);

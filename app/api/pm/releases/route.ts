@@ -39,6 +39,9 @@ export async function GET(req: NextRequest) {
 // calendario, etc.), no para frenar la carga de un release — un invitado a
 // un streaming o un artista nuevo nunca van a estar en ese roster.
 async function checkArtistAssignment(roles: string[], email: string, artist: string) {
+  // Un usuario con rol de equipo (admin, PM, management) carga lo que sea,
+  // aunque además tenga rol de artista/representante en la misma cuenta.
+  if (["admin", "project_manager", "management"].some((r) => roles.includes(r))) return true;
   if (roles.includes("artista") || roles.includes("representante")) {
     const assigned = await getAssignedArtists(email);
     return assigned.map((a) => a.toLowerCase()).includes(String(artist).toLowerCase());

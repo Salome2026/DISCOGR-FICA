@@ -742,7 +742,17 @@ export default function NuevoLanzamientoForm({ role, assignedArtists, onClose, o
   const isDirtyRef = useRef(isDirty);
   useEffect(() => {
     isDirtyRef.current = isDirty;
+    // Aviso global para app/components/AutoUpdate.tsx: mientras haya datos
+    // sin guardar acá, no recargar la pantalla por un deploy nuevo.
+    window.__unsavedForm = isDirty;
+    if (!isDirty) window.dispatchEvent(new Event("unsaved-form-cleared"));
   }, [isDirty]);
+  useEffect(() => {
+    return () => {
+      window.__unsavedForm = false;
+      window.dispatchEvent(new Event("unsaved-form-cleared"));
+    };
+  }, []);
 
   // Closes only after confirming with the user when there's unsaved data.
   // Returns whether it actually closed, so the back-gesture guard below

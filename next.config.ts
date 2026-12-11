@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
+import { DEPLOYMENT_ID } from "./lib/deploymentId";
 
 const nextConfig: NextConfig = {
+  // Un id por deploy: Next lo usa para detectar "version skew" (una pestaña
+  // vieja hablando con un deploy nuevo) y forzar una recarga completa en la
+  // próxima navegación, y lo inyecta como data-dpl-id en <html>, que es de
+  // donde app/components/AutoUpdate.tsx lee la versión cargada para
+  // recargar sola la pantalla apenas sale un deploy nuevo.
+  deploymentId: DEPLOYMENT_ID,
   // docusign-esign ships as a legacy UMD module whose (dead, Node never
   // takes it) AMD branch confuses the bundler's static analysis into
   // treating its `define(['oauth/Account'], ...)` calls as real imports.

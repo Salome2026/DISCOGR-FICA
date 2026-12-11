@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
-import { verifyCredentials, resetPassword, forceLogout } from "@/lib/db/users";
+import { verifyCredentials, resetPassword } from "@/lib/db/users";
 
 // Self-service password change from the account page — requires proving the
 // current password (and a TOTP code, if enabled) rather than trusting the
-// active session alone. Reuses verifyCredentials() (same check login uses,
-// including the uses_shared_password branch) instead of re-implementing it,
-// and resetPassword() for the actual write (same one "olvidé mi contraseña"
-// uses) so both paths land in the exact same state: a personal hash,
-// uses_shared_password=false, every other open session logged out.
+// active session alone. Reuses verifyCredentials() (same check login uses)
+// instead of re-implementing it, and resetPassword() for the actual write
+// (same one "olvidé mi contraseña" uses) so both paths land in the exact
+// same state: a personal hash, uses_shared_password=false. Las sesiones
+// abiertas (esta y las de otros dispositivos) siguen válidas — cerrarlas es
+// una acción aparte (/api/account/logout-everywhere).
 export async function POST(req: NextRequest) {
   const user = await getSessionUser(req);
   if (!user?.email) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
@@ -34,9 +35,5 @@ export async function POST(req: NextRequest) {
   }
 
   await resetPassword(user.email, newPassword, user.email);
-  // Same "start over everywhere" behavior as the forgot-password flow —
-  // this request's own session gets kicked too, so the client should
-  // sign the user back in right after a successful response.
-  await forceLogout(user.email, user.email);
   return NextResponse.json({ ok: true });
 }

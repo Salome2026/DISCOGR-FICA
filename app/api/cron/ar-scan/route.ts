@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireCronSecret } from "@/lib/cronAuth";
 import { scanLabelRosterGrowth } from "@/lib/arSignalScan";
 import { scanCatalogRevivalOpportunities } from "@/lib/arCatalogRevival";
 import { detectProducerRepeats, detectStalledArtists } from "@/lib/arAlertDetectors";
@@ -22,10 +23,8 @@ export const maxDuration = 90;
 // stop the roster/catalog scan results (already done by that point) from
 // being returned.
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-  }
+  const denied = requireCronSecret(req);
+  if (denied) return denied;
 
   const steps: Record<string, unknown> = {};
 

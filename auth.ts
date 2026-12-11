@@ -65,7 +65,17 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (token.email) {
         const user = await getUserByEmail(token.email as string);
         const knownVersion = token.sessionVersion as number | undefined;
-        if (!user || !user.active || (knownVersion != null && knownVersion !== user.session_version)) {
+        // uses_shared_password: sesión abierta con la contraseña común (dada
+        // de baja en 2026-12). Esa clave la conocía cualquiera del grupo, así
+        // que una sesión iniciada con ella no prueba quién está del otro
+        // lado — se invalida y la persona entra de nuevo apenas crea su
+        // contraseña personal (el login le ofrece el enlace por mail).
+        if (
+          !user ||
+          !user.active ||
+          user.uses_shared_password ||
+          (knownVersion != null && knownVersion !== user.session_version)
+        ) {
           token.roles = [];
           token.invalid = true;
         } else {

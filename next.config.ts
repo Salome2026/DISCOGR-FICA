@@ -1,7 +1,31 @@
 import type { NextConfig } from "next";
 import { DEPLOYMENT_ID } from "./lib/deploymentId";
 
+// Cabeceras de seguridad para toda respuesta (auditoría 2026-12, S-6: no
+// había ninguna). Deliberadamente conservadoras para no romper nada que ya
+// funciona: la CSP solo fija las directivas estructurales (no se puede
+// embeber el sitio, no hay plugins, <base> y los formularios quedan en el
+// propio origen). script-src/style-src/img-src quedan fuera a propósito —
+// las pantallas usan <style> inline, Next inyecta scripts inline sin nonce
+// y las imágenes vienen de Drive, Spotify, OSM y Vercel Blob; restringirlos
+// requiere nonces y un inventario de orígenes, trabajo aparte.
+const securityHeaders = [
+  { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
+  {
+    key: "Content-Security-Policy",
+    value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+  },
+];
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
   // Un id por deploy: Next lo usa para detectar "version skew" (una pestaña
   // vieja hablando con un deploy nuevo) y forzar una recarga completa en la
   // próxima navegación, y lo inyecta como data-dpl-id en <html>, que es de

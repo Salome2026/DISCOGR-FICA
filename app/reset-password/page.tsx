@@ -120,7 +120,7 @@ function ResetPasswordInner() {
 
         {status === "valid" && done && (
           <>
-            <p className="reset-sub">Listo — tu contraseña se actualizó. Ya podés iniciar sesión con la nueva.</p>
+            <p className="reset-sub">Listo — tu contraseña se guardó. Ya podés iniciar sesión con ella; las sesiones que tenías abiertas en otros dispositivos siguen activas.</p>
             <button className="reset-btn" onClick={() => router.push("/")} style={{ marginTop: 18 }}>
               Ir a iniciar sesión
             </button>

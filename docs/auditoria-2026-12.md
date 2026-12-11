@@ -8,7 +8,7 @@
 | Commit auditado | `c779b01` (2026-12-11) · 50 commits desde 2026-09-03 |
 | Fecha | 11 de diciembre de 2026 |
 | Alcance | Web (Next.js), API, base de datos, app móvil (Expo), paquete compartido, scripts, integraciones, automatizaciones, seguridad, rendimiento, diseño y UX |
-| Principio rector | **Conservar todo lo que ya funciona.** Nada de lo que se describe acá se modificó; el único archivo nuevo es este informe. |
+| Principio rector | **Conservar todo lo que ya funciona.** Nada de lo que se describe acá se modificó en la auditoría; el único archivo nuevo fue este informe. (Actualización: los hallazgos críticos y altos de seguridad se corrigieron después, ver §5.1 y `docs/seguridad-2026-12.md`.) |
 
 ---
 
@@ -152,6 +152,10 @@ Leyenda: **Ya existe** (completo y operativo) · **Existe, necesita mejoras** (o
 | S-15 | **Baja** | 2FA ya no es obligatoria para admin (`TotpEnforcer` inerte desde 2026-08-26 por un bug de cookie). Documentado, pero el riesgo sigue. | `app/components/TotpEnforcer.tsx` |
 
 ---
+
+### 5.1 Actualización 2026-12-11: hallazgos corregidos
+
+Los hallazgos **S-1, S-2, S-3, S-4, S-5, S-6 y S-7** están corregidos en la misma rama (`claude/practical-thompson-602cah`), sin merge ni deploy. Detalle de cambios, pruebas (46/46 comprobaciones de `scripts/security-smoke.mjs`) y checklist previo al despliegue en **`docs/seguridad-2026-12.md`**. Quedan abiertos S-8 a S-15.
 
 ## 6. Rendimiento medido
 

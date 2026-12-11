@@ -11,6 +11,7 @@ import {
   getUserByEmail,
 } from "@/lib/db/users";
 import { ROLES, ROLES_BY_ACCOUNT_TYPE, PERMISSIONS, hasPermission, type Permission, type Role } from "@/lib/permissions";
+import { sendPasswordSetupLink } from "@/lib/passwordSetup";
 
 async function requireAdmin(req: NextRequest): Promise<string | null> {
   const user = await getSessionUser(req);
@@ -74,6 +75,24 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ em
     }
     await resetPassword(decodeURIComponent(email), body.password, admin);
     return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === "send_password_link") {
+    // Reemplazo de la contraseña común: en vez de dictarle una clave a la
+    // persona por otro canal, se le manda el enlace de 30 minutos para que
+    // la cree ella. Sirve también para cualquier cuenta normal.
+    const target = await getUserByEmail(targetEmail);
+    if (!target) return NextResponse.json({ error: "Usuario no encontrado." }, { status: 404 });
+    if (!target.active) return NextResponse.json({ error: "La cuenta está desactivada." }, { status: 400 });
+    const result = await sendPasswordSetupLink(target.email, req.nextUrl.origin, target.uses_shared_password ? "setup" : "reset");
+    if (!result.sent) {
+      const why =
+        result.reason === "not_configured"
+          ? "El envío de mails (Resend) no está configurado en este entorno."
+          : `No se pudo enviar el mail: ${result.reason ?? "error desconocido"}.`;
+      return NextResponse.json({ ok: false, sent: false, error: `${why} Como alternativa usá "Reset pass".` }, { status: 502 });
+    }
+    return NextResponse.json({ ok: true, sent: true });
   }
 
   if (body.action === "force_logout") {

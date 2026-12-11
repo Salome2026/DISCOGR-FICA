@@ -30,6 +30,16 @@ export async function POST(req: NextRequest) {
   if (result.status === "needs_totp") {
     return NextResponse.json({ needsTotp: true }, { status: 401 });
   }
+  if (result.status === "needs_personal_password") {
+    return NextResponse.json(
+      {
+        needsPersonalPassword: true,
+        error:
+          "Esta cuenta entraba con la contraseña inicial compartida, que fue dada de baja. Pedí el enlace para crear tu contraseña desde la web (Olvidé mi contraseña).",
+      },
+      { status: 403 }
+    );
+  }
   if (result.status !== "ok") {
     return NextResponse.json({ error: "Credenciales inválidas." }, { status: 401 });
   }

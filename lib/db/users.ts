@@ -3,7 +3,6 @@ import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import * as OTPAuth from "otpauth";
 import type { AccountType, Permission, Role } from "@/lib/permissions";
-import { getSharedPasswordHash } from "@/lib/db/settings";
 import { sendSecurityAlert } from "@/lib/emailAuth";
 import { isDeviceTrusted, revokeAllTrustedDevices } from "@/lib/db/trustedDevices";
 
@@ -118,7 +117,11 @@ export type LoginOutcome =
   | { status: "invalid" }
   | { status: "locked" }
   | { status: "needs_totp" }
-  | { status: "invalid_totp" };
+  | { status: "invalid_totp" }
+  // Cuenta creada con la "contraseña común" (dada de baja en 2026-12) que
+  // todavía no definió una personal: no puede entrar con ninguna contraseña
+  // hasta crear la suya por el enlace que le llega al mail.
+  | { status: "needs_personal_password" };
 
 // Shared by both the web login (auth.ts's authorize()) and the mobile
 // login route — a single choke point, so the lockout check (and now 2FA)
@@ -156,13 +159,17 @@ export async function verifyCredentials(
     return { status: "invalid" };
   }
 
-  let ok = false;
+  // La contraseña común compartida entre cuentas ya no es una credencial
+  // válida (auditoría 2026-12, S-3): una sola clave para N personas, sin
+  // 2FA obligatoria y sin forma de saber quién entró. Las cuentas que la
+  // usaban siguen existiendo tal cual (roles, permisos, historial) pero
+  // necesitan definir una contraseña personal antes de volver a entrar —
+  // resetPassword() es lo que pone uses_shared_password en false.
   if (user.uses_shared_password) {
-    const sharedHash = await getSharedPasswordHash();
-    ok = !!sharedHash && (await bcrypt.compare(password, sharedHash));
-  } else if (user.password_hash) {
-    ok = await bcrypt.compare(password, user.password_hash);
+    return { status: "needs_personal_password" };
   }
+
+  const ok = !!user.password_hash && (await bcrypt.compare(password, user.password_hash));
   if (!ok) {
     // A peek that finds a wrong password is always immediately followed by
     // the real sign-in attempt with the same credentials (login-check maps
@@ -243,30 +250,11 @@ export async function createUser(input: {
   await logActivity(input.createdBy, "user_created", email);
 }
 
-// Quick-add: no individual password — the person logs in with their email +
-// whatever the admin has set as the shared/common password.
-export async function createUserWithSharedPassword(input: {
-  email: string;
-  name: string;
-  accountType: AccountType;
-  roles: Role[];
-  revokedPermissions?: Permission[];
-  createdBy: string;
-}) {
-  if (input.roles.length === 0) throw new Error("Debés seleccionar al menos un módulo.");
-  await ensureUsersSchema();
-  const email = normalizeEmail(input.email);
-  const revokedLit = pgArrayLiteral(input.revokedPermissions ?? []);
-  const rolesLit = pgArrayLiteral(input.roles);
-  await sql`
-    INSERT INTO app_users (email, name, password_hash, uses_shared_password, account_type, role, roles, revoked_permissions, created_by)
-    VALUES (${email}, ${input.name}, NULL, true, ${input.accountType}, ${input.roles[0]}, ${rolesLit}::text[], ${revokedLit}::text[], ${input.createdBy})
-    ON CONFLICT (email) DO UPDATE SET
-      uses_shared_password = true, role = ${input.roles[0]}, roles = ${rolesLit}::text[], account_type = ${input.accountType},
-      revoked_permissions = ${revokedLit}::text[], active = true
-  `;
-  await logActivity(input.createdBy, "user_quick_added", email);
-}
+// createUserWithSharedPassword() se eliminó en 2026-12 junto con la
+// contraseña común. Las cuentas nuevas se crean con createUser() (contraseña
+// propia) o, para no tener que pasar una contraseña por otro canal, con
+// createUser() + sendPasswordSetupLink() desde el panel de usuarios.
+
 
 export async function listUsers(): Promise<AppUser[]> {
   await ensureUsersSchema();

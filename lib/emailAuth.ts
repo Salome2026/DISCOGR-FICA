@@ -4,7 +4,10 @@ import { Resend } from "resend";
 // specific to internal release notifications. Auth emails are user-facing
 // and time-sensitive, so they go through Resend (the domain is already
 // verified for mawzrecords.com) instead.
-export async function sendPasswordResetEmail(email: string, resetUrl: string) {
+// mode "setup": la cuenta todavía no tiene contraseña propia (venía de la
+// contraseña común, dada de baja en 2026-12) — cambia el asunto y el texto
+// para que no diga "restablecer" algo que la persona nunca tuvo.
+export async function sendPasswordResetEmail(email: string, resetUrl: string, mode: "reset" | "setup" = "reset") {
   const apiKey = process.env.RESEND_API_KEY;
   const domain = process.env.RESEND_EMAIL_DOMAIN;
   if (!apiKey || !domain) {
@@ -14,16 +17,23 @@ export async function sendPasswordResetEmail(email: string, resetUrl: string) {
 
   const resend = new Resend(apiKey);
 
+  const setup = mode === "setup";
+  const title = setup ? "Creá tu contraseña personal" : "Restablecer tu contraseña";
+  const intro = setup
+    ? `La contraseña inicial compartida fue dada de baja. Para volver a entrar a <strong>${email}</strong> definí tu propia contraseña con el botón de abajo — el enlace vence en 30 minutos y solo se puede usar una vez.`
+    : `Recibimos una solicitud para restablecer la contraseña de la cuenta <strong>${email}</strong>.
+        Si fuiste vos, hacé clic en el botón de abajo — el enlace vence en 30 minutos y solo se puede usar una vez.`;
+  const cta = setup ? "Crear mi contraseña" : "Restablecer contraseña";
+
   const html = `
     <div style="font-family: -apple-system, Helvetica, Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 40px 28px; background:#ffffff; color:#111114;">
       <div style="font-size:12px; letter-spacing:2px; text-transform:uppercase; color:#8a8a95; margin-bottom:20px;">VPO Corp · Centro de control</div>
-      <h1 style="font-size:20px; margin:0 0 14px; font-weight:700;">Restablecer tu contraseña</h1>
+      <h1 style="font-size:20px; margin:0 0 14px; font-weight:700;">${title}</h1>
       <p style="font-size:14px; line-height:1.6; color:#44444c;">
-        Recibimos una solicitud para restablecer la contraseña de la cuenta <strong>${email}</strong>.
-        Si fuiste vos, hacé clic en el botón de abajo — el enlace vence en 30 minutos y solo se puede usar una vez.
+        ${intro}
       </p>
       <a href="${resetUrl}" style="display:inline-block; margin:24px 0; padding:13px 26px; background:#111114; color:#ffffff; text-decoration:none; border-radius:8px; font-weight:600; font-size:14px;">
-        Restablecer contraseña
+        ${cta}
       </a>
       <p style="font-size:12px; line-height:1.6; color:#8a8a95;">
         Si el botón no funciona, copiá y pegá este enlace en tu navegador:<br/>
@@ -38,7 +48,7 @@ export async function sendPasswordResetEmail(email: string, resetUrl: string) {
   const { error } = await resend.emails.send({
     from: `Discográfica <no-reply@${domain}>`,
     to: [email],
-    subject: "Restablecer tu contraseña",
+    subject: title,
     html,
   });
 

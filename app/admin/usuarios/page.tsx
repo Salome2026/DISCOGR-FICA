@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import RequirePermission from "@/app/components/RequirePermission";
-import QuickAccessPanel from "./QuickAccessPanel";
 import { ROLES_BY_ACCOUNT_TYPE, ROLE_LABELS, type AccountType, type Permission, type Role } from "@/lib/permissions";
 
 type AppUser = {
@@ -15,6 +14,9 @@ type AppUser = {
   last_login: string | null;
   extra_permissions: Permission[];
   revoked_permissions: Permission[];
+  // true = cuenta creada con la contraseña común (dada de baja): no puede
+  // entrar hasta crear la suya con el enlace que se le manda desde acá.
+  uses_shared_password: boolean;
 };
 
 export default function AdminUsuarios() {
@@ -81,6 +83,17 @@ function AdminUsuariosInner() {
     load();
   }
 
+  async function sendPasswordLink(u: AppUser) {
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(u.email)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "send_password_link" }),
+    });
+    const data = await res.json();
+    if (data.error) alert(data.error);
+    else alert(`Enlace enviado a ${u.email}. Vence en 30 minutos.`);
+  }
+
   async function resetPassword(u: AppUser) {
     const pw = prompt(`Nueva contraseña temporal para ${u.email} (mínimo 8 caracteres):`);
     if (!pw) return;
@@ -133,7 +146,17 @@ function AdminUsuariosInner() {
           </div>
         )}
 
-        <QuickAccessPanel onChanged={load} />
+        {users && users.some((u) => u.uses_shared_password && u.active) && (
+          <div className="card" style={{ marginBottom: "1.25rem" }}>
+            <p style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>Contraseña común dada de baja</p>
+            <p style={{ fontSize: 12.5, color: "var(--text-3)", margin: 0 }}>
+              {users.filter((u) => u.uses_shared_password && u.active).length} cuenta(s) todavía entraban con la
+              contraseña inicial compartida y no pueden iniciar sesión hasta crear la suya. Usá{" "}
+              <strong>Enviar enlace</strong> para mandarles el mail de 30 minutos (o <strong>Reset pass</strong> para
+              definirles una temporal).
+            </p>
+          </div>
+        )}
 
         <div className="card">
           {!users ? (
@@ -190,10 +213,22 @@ function AdminUsuariosInner() {
                       >
                         {u.active ? "Activo" : "Desactivado"}
                       </span>
+                      {u.uses_shared_password && (
+                        <span
+                          className="pill"
+                          title="Entraba con la contraseña común (dada de baja). Necesita crear la suya."
+                          style={{ marginLeft: 6, background: "var(--warn-bg, var(--bg-2))", color: "var(--warn-ink, var(--text-2))" }}
+                        >
+                          Sin contraseña propia
+                        </span>
+                      )}
                     </td>
                     <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       <button className="btn-ghost" onClick={() => toggleActive(u)}>
                         {u.active ? "Desactivar" : "Activar"}
+                      </button>
+                      <button className="btn-ghost" onClick={() => sendPasswordLink(u)}>
+                        Enviar enlace
                       </button>
                       <button className="btn-ghost" onClick={() => resetPassword(u)}>
                         Reset pass

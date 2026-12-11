@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { sql } from "@vercel/postgres";
 import { recordAudit } from "./users";
 
@@ -494,7 +495,9 @@ export async function duplicateHoja(id: string, actorEmail: string): Promise<Hoj
 
 export async function setShareToken(id: string): Promise<string | null> {
   await ensureTourManagerSchema();
-  const token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
+  // Token de enlace público: 256 bits del CSPRNG (antes Date.now() +
+  // Math.random(), predecible — auditoría 2026-12, S-7).
+  const token = crypto.randomBytes(32).toString("hex");
   const { rows } = await sql`UPDATE tourmanager_hojas SET share_token = ${token} WHERE id = ${id} RETURNING share_token`;
   return rows[0]?.share_token ?? null;
 }

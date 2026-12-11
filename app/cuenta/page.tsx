@@ -74,7 +74,45 @@ export default function CuentaPage() {
 
         <ChangePasswordCard totpEnabled={!!me.totpEnabled} />
         <TwoFactorCard totpEnabled={!!me.totpEnabled} onChange={load} />
+        <LogoutEverywhereCard />
       </div>
+    </div>
+  );
+}
+
+function LogoutEverywhereCard() {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleClick() {
+    if (!confirm("¿Cerrar la sesión en todos tus dispositivos? Vas a tener que volver a entrar en cada uno.")) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/account/logout-everywhere", { method: "POST" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "No se pudieron cerrar las sesiones.");
+      }
+      await signOut({ callbackUrl: "/" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error desconocido.");
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="acc-card">
+      <h2>Sesiones abiertas</h2>
+      <p>
+        Cambiar la contraseña no cierra tus otras sesiones. Si perdiste un dispositivo o sospechás que alguien más entró,
+        cerrá todas desde acá: cada dispositivo (incluido este) va a pedir usuario, contraseña y, si la tenés, la
+        verificación en dos pasos.
+      </p>
+      {error && <div className="acc-error">{error}</div>}
+      <button type="button" className="acc-btn-danger" onClick={handleClick} disabled={loading}>
+        {loading ? "Cerrando..." : "Cerrar sesión en todos mis dispositivos"}
+      </button>
     </div>
   );
 }
@@ -105,7 +143,6 @@ function ChangePasswordCard({ totpEnabled }: { totpEnabled: boolean }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "No se pudo cambiar la contraseña.");
       setDone(true);
-      setTimeout(() => signOut({ callbackUrl: "/" }), 1800);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error desconocido.");
     } finally {
@@ -117,7 +154,7 @@ function ChangePasswordCard({ totpEnabled }: { totpEnabled: boolean }) {
     return (
       <div className="acc-card">
         <h2>Cambiar contraseña</h2>
-        <p>✓ Contraseña actualizada. Te vamos a cerrar la sesión para que vuelvas a entrar con la nueva.</p>
+        <p>✓ Contraseña actualizada. Tu sesión sigue abierta en este y en tus otros dispositivos; a partir de ahora entrás con la nueva.</p>
       </div>
     );
   }
@@ -125,7 +162,7 @@ function ChangePasswordCard({ totpEnabled }: { totpEnabled: boolean }) {
   return (
     <div className="acc-card">
       <h2>Cambiar contraseña</h2>
-      <p>Elegí una contraseña personal — sirve tanto para reemplazar la contraseña inicial compartida como para actualizar la tuya.</p>
+      <p>Elegí una contraseña personal. Las sesiones que ya tenés abiertas en otros dispositivos no se cierran.</p>
       <form onSubmit={handleSubmit}>
         <div className="acc-field">
           <label className="acc-label">Contraseña actual</label>

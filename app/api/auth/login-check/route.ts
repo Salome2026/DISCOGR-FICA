@@ -27,6 +27,20 @@ export async function POST(req: NextRequest) {
   if (result.status === "needs_totp") {
     return NextResponse.json({ needsTotp: true });
   }
+  if (result.status === "needs_personal_password") {
+    // Cuenta heredada de la contraseña común: la pantalla de login ofrece
+    // mandarle el enlace para crear la suya (mismo flujo que "olvidé mi
+    // contraseña"). 403 y no 401 para que el cliente no lo confunda con
+    // "contraseña incorrecta".
+    return NextResponse.json(
+      {
+        needsPersonalPassword: true,
+        error:
+          "Esta cuenta entraba con la contraseña inicial compartida, que fue dada de baja. Te mandamos un enlace por mail para que crees tu contraseña personal.",
+      },
+      { status: 403 }
+    );
+  }
   // "invalid" or "ok" — either way the client calls the real signIn() next
   // (which fails the same way "invalid" would), so no need to say which.
   return NextResponse.json({ needsTotp: false });

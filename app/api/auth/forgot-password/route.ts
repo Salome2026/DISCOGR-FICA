@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserByEmail } from "@/lib/db/users";
-import { createPasswordResetToken } from "@/lib/db/passwordResets";
-import { sendPasswordResetEmail } from "@/lib/emailAuth";
+import { sendPasswordSetupLink } from "@/lib/passwordSetup";
 
 const GENERIC_MESSAGE = "Si el correo está registrado, vas a recibir un enlace para restablecer tu contraseña.";
 
@@ -20,9 +19,9 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getUserByEmail(email);
     if (user && user.active) {
-      const token = await createPasswordResetToken(user.email);
-      const resetUrl = `${req.nextUrl.origin}/reset-password?token=${token}`;
-      await sendPasswordResetEmail(user.email, resetUrl);
+      // Cuenta heredada de la contraseña común → mail de "creá tu
+      // contraseña"; cuenta normal → mail de restablecimiento.
+      await sendPasswordSetupLink(user.email, req.nextUrl.origin, user.uses_shared_password ? "setup" : "reset");
     }
   } catch (err) {
     console.error("Error en forgot-password:", err);

@@ -34,6 +34,10 @@ export default function Landing() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [needsTotp, setNeedsTotp] = useState(false);
+  // Cuenta heredada de la contraseña común (dada de baja): el login no la
+  // deja pasar y en su lugar ofrece mandarle el enlace para crear la suya.
+  const [needsPersonalPassword, setNeedsPersonalPassword] = useState(false);
+  const [setupLinkMsg, setSetupLinkMsg] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");
   const [forgotMode, setForgotMode] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
@@ -66,6 +70,13 @@ export default function Landing() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       }).then((r) => r.json());
+      if (check.needsPersonalPassword) {
+        setLoading(false);
+        setNeedsPersonalPassword(true);
+        setSetupLinkMsg(null);
+        setError(check.error);
+        return;
+      }
       if (check.error) {
         setLoading(false);
         setError(check.error);
@@ -421,7 +432,7 @@ export default function Landing() {
                         <input
                           type="text"
                           value={email}
-                          onChange={(e) => setEmail(e.target.value)}
+                          onChange={(e) => { setEmail(e.target.value); setNeedsPersonalPassword(false); setSetupLinkMsg(null); }}
                           autoComplete="username"
                           required
                         />
@@ -456,6 +467,34 @@ export default function Landing() {
                   )}
                   {error && (
                     <div style={{ color: "var(--crit-ink)", fontSize: 12.5 }}>{error}</div>
+                  )}
+                  {needsPersonalPassword && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="access-btn"
+                        disabled={loading}
+                        onClick={async () => {
+                          setLoading(true);
+                          try {
+                            const res = await fetch("/api/auth/forgot-password", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ email }),
+                            });
+                            const data = await res.json();
+                            setSetupLinkMsg(data.message ?? "Te enviamos el enlace. Revisá tu correo.");
+                          } catch {
+                            setSetupLinkMsg("Hubo un error de conexión. Intentá de nuevo en unos minutos.");
+                          } finally {
+                            setLoading(false);
+                          }
+                        }}
+                      >
+                        {loading ? "Enviando..." : "Enviarme el enlace para crear mi contraseña"}
+                      </button>
+                      {setupLinkMsg && <div style={{ color: "var(--text-2)", fontSize: 12.5 }}>{setupLinkMsg}</div>}
+                    </div>
                   )}
                   <button className="access-btn" type="submit" disabled={loading}>
                     {loading ? "Ingresando..." : "Ingresar"}

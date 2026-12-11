@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { passwordResetTokenIsValid, consumePasswordResetToken } from "@/lib/db/passwordResets";
-import { resetPassword, forceLogout } from "@/lib/db/users";
+import { resetPassword } from "@/lib/db/users";
 
 // Read-only check the reset-password page uses on load, so it can show
 // "this link expired" immediately instead of only after a failed submit.
@@ -28,10 +28,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "El enlace venció o ya fue usado. Pedí uno nuevo." }, { status: 400 });
   }
 
+  // Define (o reemplaza) la contraseña personal y deja uses_shared_password
+  // en false. A propósito NO cierra las sesiones ya abiertas: la persona
+  // que crea su contraseña desde el teléfono tiene que seguir adentro en la
+  // computadora. Cerrar todas las sesiones sigue existiendo como acción
+  // explícita (Mi cuenta → "Cerrar sesión en todos mis dispositivos", y el
+  // admin desde Usuarios → "Cerrar sesiones").
   await resetPassword(email, newPassword, email);
-  // Bump session_version so any session open elsewhere gets kicked out too —
-  // same primitive admins already use for force-logout.
-  await forceLogout(email, email);
 
   return NextResponse.json({ ok: true });
 }

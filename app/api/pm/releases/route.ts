@@ -10,7 +10,6 @@ import {
   type EstadoRelease,
 } from "@/lib/db/releases";
 import { getAssignedArtists } from "@/lib/db/users";
-import { isArtistAssignedToPm } from "@/lib/db/pmArtistAssignments";
 import { upsertTrackFromRelease } from "@/lib/db/catalog";
 import { isActiveStreamingProjectName } from "@/lib/db/streamingProjects";
 import { notifyNewLanzamiento } from "@/lib/email";
@@ -34,17 +33,15 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ releases });
 }
 
-async function checkArtistAssignment(roles: string[], email: string, artist: string, sello: string | null) {
+// Solo las cuentas de artista/representante quedan limitadas a sus propios
+// artistas. Un project_manager carga lanzamientos de cualquier artista: el
+// roster asignado por Management sirve para el workspace (plan anual,
+// calendario, etc.), no para frenar la carga de un release — un invitado a
+// un streaming o un artista nuevo nunca van a estar en ese roster.
+async function checkArtistAssignment(roles: string[], email: string, artist: string) {
   if (roles.includes("artista") || roles.includes("representante")) {
     const assigned = await getAssignedArtists(email);
     return assigned.map((a) => a.toLowerCase()).includes(String(artist).toLowerCase());
-  }
-  if (roles.includes("project_manager")) {
-    // En un lanzamiento de Streamings el artista es el invitado al
-    // streaming, no alguien del roster del PM — la unidad es el streaming
-    // (ya validado como activo arriba), así que no se exige asignación.
-    if (sello === "Streamings") return true;
-    return isArtistAssignedToPm(email, artist);
   }
   return true;
 }
@@ -128,7 +125,7 @@ async function handleSingleCreate(
   if (youtubeUrl && youtubeUrl.trim() && !isValidYoutubeUrl(youtubeUrl)) {
     return NextResponse.json({ error: "El link de YouTube no tiene un formato válido." }, { status: 400 });
   }
-  if (!(await checkArtistAssignment(roles, email, artist, sello))) {
+  if (!(await checkArtistAssignment(roles, email, artist))) {
     return NextResponse.json({ error: "No tenés este artista asignado." }, { status: 403 });
   }
 
@@ -263,7 +260,7 @@ async function handleGroupedCreate(
       { status: 400 }
     );
   }
-  if (!(await checkArtistAssignment(roles, email, artist, sello))) {
+  if (!(await checkArtistAssignment(roles, email, artist))) {
     return NextResponse.json({ error: "No tenés este artista asignado." }, { status: 403 });
   }
 

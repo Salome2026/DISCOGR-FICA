@@ -201,12 +201,14 @@ export default function NuevoLanzamientoForm({ role, assignedArtists, onClose, o
       .catch(() => {});
   }, []);
 
-  // Un lanzamiento de Streamings lleva como artista al invitado del
-  // streaming (p. ej. "EL LAUTI" en La Juntada), que nunca va a estar en
-  // el roster asignado por Management — ahí el campo es texto libre y los
-  // asignados quedan solo como sugerencias. El servidor aplica la misma
-  // excepción (app/api/pm/releases/route.ts, checkArtistAssignment).
-  const artistIsFreeText = restrictedArtists === null || sello === "Streamings";
+  // Para un PM el artista es siempre texto libre: el roster asignado por
+  // Management queda como sugerencia, no como traba. Un lanzamiento puede
+  // ser de un invitado a un streaming, de un artista nuevo o de uno que
+  // Management todavía no asignó, y nada de eso debería frenar la carga.
+  // Solo las cuentas de artista/representante siguen limitadas a sus
+  // propios artistas (el servidor aplica lo mismo en
+  // app/api/pm/releases/route.ts, checkArtistAssignment).
+  const artistIsFreeText = restrictedArtists === null || role === "project_manager" || sello === "Streamings";
 
   function onSelloChange(v: string) {
     setSello(v);

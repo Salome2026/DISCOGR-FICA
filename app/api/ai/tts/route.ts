@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
+import { canUseVpoAi } from "@/lib/vpoAiAccess";
 import { synthesizeVpoAiSpeech, vpoAiConfigured, vpoAiTtsEnabled } from "@/lib/vpoAi";
 
 export const maxDuration = 30;
@@ -11,8 +12,8 @@ const MAX_TTS_CHARS = 1200;
 // pantalla /ai habla con la voz del dispositivo y nunca llama acá.
 export async function POST(req: NextRequest) {
   const user = await getSessionUser(req);
-  if (!user?.email || !user.roles?.length) {
-    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  if (!canUseVpoAi(user)) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
   if (!vpoAiTtsEnabled() || !vpoAiConfigured()) {
     return NextResponse.json({ error: "La voz de Gemini no está habilitada." }, { status: 404 });

@@ -3,20 +3,22 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { canUseVpoAi, isAdminModulePath } from "@/lib/vpoAiAccess";
 
-// Acceso a VPO AI desde cualquier pantalla de la plataforma, montado una
-// sola vez desde Providers (mismo criterio que ArAgentWidget/BackButton).
-// Abajo a la izquierda: la burbuja del agente de A&R ya vive abajo a la
-// derecha y la flechita de volver arriba a la izquierda.
+// Acceso a VPO AI, montado una sola vez desde Providers (mismo criterio que
+// ArAgentWidget/BackButton). Solo para la cuenta habilitada en
+// lib/vpoAiAccess.ts y solo dentro del módulo de admin — en los demás
+// módulos no aparece. Abajo a la izquierda: la burbuja del agente de A&R
+// ya vive abajo a la derecha y la flechita de volver arriba a la izquierda.
 const HIDDEN_PATHS = new Set(["/", "/ai"]);
 
 export default function VpoAiLauncher() {
   const pathname = usePathname();
   const { data: session, status } = useSession();
-  const roles = (session?.user as { roles?: string[] } | undefined)?.roles ?? [];
-  const invalid = (session?.user as { invalid?: boolean } | undefined)?.invalid;
+  const user = session?.user as { email?: string | null; roles?: string[]; invalid?: boolean } | undefined;
   if (HIDDEN_PATHS.has(pathname) || pathname.startsWith("/ai/")) return null;
-  if (status !== "authenticated" || invalid || roles.length === 0) return null;
+  if (!isAdminModulePath(pathname)) return null;
+  if (status !== "authenticated" || user?.invalid || !canUseVpoAi(user)) return null;
 
   return (
     <Link href="/ai" className="vpoai-launcher" aria-label="Abrir VPO AI">

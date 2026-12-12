@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { notFound, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import VpoAiLogo from "@/app/components/VpoAiLogo";
+import { canUseVpoAi } from "@/lib/vpoAiAccess";
 import {
   blobToBase64,
   createBrowserSpeaker,
@@ -135,9 +136,11 @@ function newId(): string {
 export default function VpoAiPage() {
   const router = useRouter();
   const { data: session, status: sessionStatus } = useSession();
-  const invalid = (session?.user as { invalid?: boolean } | undefined)?.invalid;
-  const roles = (session?.user as { roles?: string[] } | undefined)?.roles ?? [];
-  const authorized = sessionStatus === "authenticated" && !invalid && roles.length > 0;
+  const sessionUser = session?.user as { email?: string | null; roles?: string[]; invalid?: boolean } | undefined;
+  const invalid = sessionUser?.invalid;
+  const roles = sessionUser?.roles ?? [];
+  const allowed = canUseVpoAi(sessionUser);
+  const authorized = sessionStatus === "authenticated" && !invalid && allowed;
   const firstName = session?.user?.name?.split(" ")[0] ?? null;
 
   const [phase, setPhase] = useState<Phase>("idle");
@@ -176,6 +179,13 @@ export default function VpoAiPage() {
       router.replace("/");
     }
   }, [sessionStatus, invalid, roles.length, router]);
+
+  // Cuenta logueada y válida pero que no está habilitada para VPO AI (ver
+  // lib/vpoAiAccess.ts): 404, como si la pantalla no existiera. Nunca se
+  // la manda a otro módulo.
+  if (sessionStatus === "authenticated" && !invalid && roles.length > 0 && !allowed) {
+    notFound();
+  }
 
   useEffect(() => {
     if (!authorized) return;

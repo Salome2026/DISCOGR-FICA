@@ -1,8 +1,28 @@
 # VPO AI
 
-Pantalla de conversación por voz de la plataforma: `/ai`. Accesible para
-cualquier cuenta logueada desde el botón flotante "VPO AI" (abajo a la
-izquierda en todas las pantallas).
+Pantalla de conversación por voz de la plataforma: `/ai`.
+
+## Acceso (etapa de prueba)
+
+Mientras se prueba, VPO AI está limitado a **una sola cuenta**: la de admin
+de Salomé. La lista vive en `lib/vpoAiAccess.ts` y se identifica por el
+email de la sesión (la clave primaria de `app_users`, comparado sin
+distinguir mayúsculas) más el rol `admin`. Para cualquier otra cuenta, con
+cualquier rol y también en los previews de Vercel:
+
+- el botón flotante "VPO AI" no aparece,
+- `/ai` responde 404,
+- `/api/ai/chat` y `/api/ai/tts` responden 404.
+
+Para la cuenta habilitada, el acceso está dentro del módulo de admin: el
+botón flotante abajo a la izquierda solo se muestra en las pantallas del
+Centro de control (`/dashboard`, `/admin/*`, catálogo, sellos, streamings,
+etc.) y hay un acceso "VPO AI" en la barra del dashboard. Al volver desde
+`/ai` se vuelve a la pantalla anterior, nunca a otro módulo.
+
+Cuando se decida en qué módulos se publica, el cambio es solo en
+`lib/vpoAiAccess.ts` (sumar emails, o reemplazar el chequeo por roles o
+permisos).
 
 ## Qué hace
 
@@ -32,6 +52,7 @@ Voz.
 | `app/ai/layout.tsx` | Título, viewport móvil y tipografía del lockup. |
 | `app/components/VpoAiLogo.tsx` | Lockup "VPO AI". |
 | `app/components/VpoAiLauncher.tsx` | Botón flotante de acceso, montado desde `app/providers.tsx`. |
+| `lib/vpoAiAccess.ts` | Quién puede usar VPO AI y en qué rutas aparece el botón. |
 | `lib/vpoAi.ts` | Llamada a Gemini en streaming (SSE), grounding, entrada por audio, TTS. |
 | `app/api/ai/chat/route.ts` | `GET` capacidades, `POST` conversación (NDJSON en streaming). |
 | `app/api/ai/tts/route.ts` | Voz de Gemini (solo si está habilitada). |

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
+import { canUseVpoAi } from "@/lib/vpoAiAccess";
 import {
   streamVpoAiReply,
   vpoAiConfigured,
@@ -22,8 +23,10 @@ export const maxDuration = 60;
 // (hay que pedir el audio a /api/ai/tts) o la del dispositivo.
 export async function GET(req: NextRequest) {
   const user = await getSessionUser(req);
-  if (!user?.email || !user.roles?.length) {
-    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  // 404 (no 401/403) para cualquiera que no esté en la lista de
+  // lib/vpoAiAccess.ts: para el resto de las cuentas VPO AI no existe.
+  if (!canUseVpoAi(user)) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
   return NextResponse.json({
     configured: vpoAiConfigured(),
@@ -67,8 +70,10 @@ function parseAudio(raw: unknown): VpoAiAudio | null {
 
 export async function POST(req: NextRequest) {
   const user = await getSessionUser(req);
-  if (!user?.email || !user.roles?.length) {
-    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  // 404 (no 401/403) para cualquiera que no esté en la lista de
+  // lib/vpoAiAccess.ts: para el resto de las cuentas VPO AI no existe.
+  if (!canUseVpoAi(user)) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
   if (!vpoAiConfigured()) {
     return NextResponse.json({ error: "GEMINI_API_KEY no está configurado todavía." }, { status: 400 });

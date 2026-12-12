@@ -1,0 +1,101 @@
+# VPO AI
+
+Pantalla de conversación por voz de la plataforma: `/ai`. Accesible para
+cualquier cuenta logueada desde el botón flotante "VPO AI" (abajo a la
+izquierda en todas las pantallas).
+
+## Qué hace
+
+- **Escucha**: tap en el micrófono → `getUserMedia`, ondas con el nivel
+  real de la voz, transcripción en vivo (reconocimiento de voz del
+  navegador, `es-AR`) y grabación cruda a WAV. Se corta sola tras ~1,6 s de
+  silencio o con otro tap. Tope de 60 s por turno.
+- **Proceso**: manda el texto transcripto (o, si el navegador no pudo
+  transcribir, el audio WAV, que Gemini transcribe y responde en la misma
+  llamada). La respuesta llega en streaming.
+- **Voz**: lee la respuesta en voz alta desde la primera oración completa,
+  sin esperar el final, mientras el texto va apareciendo. Tap en el
+  micrófono durante la voz = interrumpir y hablar de nuevo.
+- **Reposo**: esperando. También se puede escribir en vez de hablar.
+
+Estados y referencia visual: fondo negro, lockup "VPO AI / INTELLIGENCE
+SYSTEM" (letras del logo oficial + "AI" con la misma tipografía y
+textura), botón de micrófono blanco, estados Reposo / Escucha / Proceso /
+Voz.
+
+## Archivos
+
+| Archivo | Qué es |
+| --- | --- |
+| `app/ai/page.tsx` | La pantalla (estados, ondas, micrófono, transcripción, feed). |
+| `app/ai/audio.ts` | Captura de micrófono + WAV, reconocimiento de voz nativo, voz de salida (dispositivo o Gemini), troceo por oraciones. |
+| `app/ai/layout.tsx` | Título, viewport móvil y tipografía del lockup. |
+| `app/components/VpoAiLogo.tsx` | Lockup "VPO AI". |
+| `app/components/VpoAiLauncher.tsx` | Botón flotante de acceso, montado desde `app/providers.tsx`. |
+| `lib/vpoAi.ts` | Llamada a Gemini en streaming (SSE), grounding, entrada por audio, TTS. |
+| `app/api/ai/chat/route.ts` | `GET` capacidades, `POST` conversación (NDJSON en streaming). |
+| `app/api/ai/tts/route.ts` | Voz de Gemini (solo si está habilitada). |
+| `public/vpo-ai-mark.png` | Letras "VPO" del logo sin el "CORP" (`scripts/generate-vpo-ai-mark.mjs`). |
+
+## Configuración
+
+Usa la misma `GEMINI_API_KEY` que el plan de marketing y el agente de A&R.
+Variables opcionales (todas en `.env.local.example`):
+
+| Variable | Default | Para qué |
+| --- | --- | --- |
+| `VPO_AI_WEB_SEARCH` | apagado | `on` activa la búsqueda automática en Google (grounding). |
+| `VPO_AI_TTS` | apagado | `on` usa la voz de Gemini en vez de la del dispositivo. |
+| `VPO_AI_MODEL` | `gemini-flash-latest` | Modelo de conversación. |
+| `VPO_AI_THINKING_LEVEL` | `low` | Nivel de razonamiento (`off` para desactivarlo). Si el modelo no lo acepta, se reintenta sin él automáticamente. |
+| `VPO_AI_TTS_MODEL` | `gemini-2.5-flash-preview-tts` | Modelo de voz. |
+| `VPO_AI_TTS_VOICE` | `Kore` | Voz prebuilt de Gemini. |
+
+## Costos (a aprobar antes de prender)
+
+Las dos funciones de abajo están implementadas pero **apagadas por
+defecto**: se activan con una variable de entorno en Vercel, sin tocar
+código. Precios según la página oficial de precios de la API de Gemini
+(diciembre 2026); conviene reconfirmarlos ahí antes de activar.
+
+**Búsqueda web (Grounding with Google Search)** — `VPO_AI_WEB_SEARCH=on`
+
+- Modelos Gemini 3 y posteriores: 5.000 búsquedas gratis por mes en un
+  proyecto con facturación activa; después **USD 14 por cada 1.000
+  búsquedas**, con un tope de 1.500 por día. Se cobra por búsqueda que
+  ejecuta el modelo, y una pregunta puede disparar más de una.
+- Modelos Gemini 2.5: 1.500 consultas con búsqueda gratis por día; después
+  USD 35 por cada 1.000.
+- Sin facturación activa (tier gratis) la búsqueda no está disponible en
+  los modelos nuevos.
+
+Orden de magnitud: con unas 100 preguntas por día que busquen en la web,
+se queda dentro de las 5.000 gratis del mes.
+
+**Voz de Gemini** — `VPO_AI_TTS=on`
+
+- `gemini-2.5-flash-preview-tts`: USD 0,50 por millón de tokens de texto
+  de entrada y **USD 10 por millón de tokens de audio** de salida (25
+  tokens por segundo de audio). Una respuesta de 20 segundos ≈ 500 tokens
+  ≈ USD 0,005. Mil respuestas ≈ USD 5.
+- Sin esto, la voz es la del dispositivo (`SpeechSynthesis`), sin costo y
+  sin red. En iPhone y Android las voces en español son correctas; la de
+  Gemini suena más natural y además permite ondas reales durante "Voz".
+
+La conversación en sí (texto, audio de entrada) se factura como cualquier
+llamada a Gemini Flash que ya hace la plataforma.
+
+## Limitaciones conocidas
+
+- La transcripción en vivo depende del reconocimiento de voz del
+  navegador: Chrome (Android y escritorio) y Safari (iOS 14.5+). En
+  navegadores sin soporte se graba igual y la transcripción aparece al
+  enviar (la hace Gemini con el audio).
+- Con la voz del dispositivo, las ondas de "Voz" son animadas (el
+  navegador no expone el audio de `SpeechSynthesis`); con la voz de Gemini
+  son las del audio real.
+- La conversación vive en la pantalla (no se guarda en base de datos): al
+  recargar o tocar "Nueva" arranca de cero. Se mandan los últimos 12
+  turnos como contexto.
+- Necesita HTTPS para el micrófono (Vercel lo tiene; en local, `localhost`
+  alcanza).

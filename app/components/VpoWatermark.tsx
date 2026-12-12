@@ -7,8 +7,9 @@ import { usePathname } from "next/navigation";
 // second static watermark behind it would just double up. Every other
 // screen in the app gets this once, here, instead of each page carrying
 // its own copy (see the now-removed per-page version that used to live
-// only on /dashboard).
-const EXCLUDED_PATHS = new Set(["/"]);
+// only on /dashboard). /ai (VPO AI) es una pantalla negra limpia con su
+// propio lockup del logo — tampoco la lleva.
+const EXCLUDED_PATHS = new Set(["/", "/ai"]);
 
 export default function VpoWatermark() {
   const pathname = usePathname();

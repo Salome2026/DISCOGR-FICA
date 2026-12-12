@@ -1,0 +1,666 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import VpoAiLogo from "@/app/components/VpoAiLogo";
+import {
+  blobToBase64,
+  createBrowserSpeaker,
+  createGeminiSpeaker,
+  createSentenceChunker,
+  speechRecognitionSupported,
+  startLiveTranscriber,
+  startMicCapture,
+  type LiveTranscriber,
+  type MicCapture,
+  type Speaker,
+} from "./audio";
+
+// VPO AI — pantalla de conversación por voz. Cuatro estados, los mismos de
+// la referencia visual: Reposo (esperando), Escucha (micrófono abierto,
+// ondas con el nivel real de la voz y transcripción en vivo), Proceso
+// (pensando/buscando) y Voz (leyendo la respuesta, que además va
+// apareciendo en texto a medida que llega del servidor).
+//
+// Flujo de un turno: tap en el micrófono → getUserMedia + reconocimiento
+// de voz nativo del navegador para el texto en vivo + grabación cruda a
+// WAV. Se corta solo tras ~1.6 s de silencio (o con otro tap). Si el
+// navegador transcribió, se manda el texto (más rápido); si no pudo (sin
+// SpeechRecognition, o no devolvió nada), se manda el WAV y Gemini
+// transcribe y responde en la misma llamada. La respuesta llega en
+// streaming (NDJSON, ver app/api/ai/chat/route.ts) y se empieza a leer en
+// voz alta desde la primera oración completa, sin esperar el final.
+
+type Phase = "idle" | "listening" | "processing" | "speaking";
+type Source = { title: string; uri: string };
+type Turn = { id: string; role: "user" | "model"; content: string; sources?: Source[]; queries?: string[]; pending?: boolean };
+type Capabilities = { configured: boolean; webSearch: boolean; tts: boolean };
+
+const PHASES: { key: Phase; label: string }[] = [
+  { key: "idle", label: "Reposo" },
+  { key: "listening", label: "Escucha" },
+  { key: "processing", label: "Proceso" },
+  { key: "speaking", label: "Voz" },
+];
+
+const SILENCE_MS = 1600;
+const MAX_LISTEN_MS = 60_000;
+const SPEECH_LEVEL = 0.012;
+const BARS = 48;
+
+const STYLES = `
+  .vpoai { position:relative; height:100vh; height:100dvh; background:#000; color:#f5f5f7; font-family: var(--font-display);
+    display:flex; flex-direction:column; align-items:stretch; overflow:hidden;
+    padding: calc(env(safe-area-inset-top, 0px) + 18px) 0 calc(env(safe-area-inset-bottom, 0px) + 14px); }
+  .vpoai::before { content:""; position:absolute; inset:0; pointer-events:none;
+    background: radial-gradient(ellipse 70% 40% at 50% 100%, rgba(63,198,209,.10), transparent 70%),
+                radial-gradient(ellipse 60% 30% at 50% 0%, rgba(255,255,255,.04), transparent 70%); }
+  .vpoai-head { position:relative; display:flex; flex-direction:column; align-items:center; gap:10px; padding: 24px 16px 8px; }
+  .vpoai-reset { position:absolute; top:-4px; right:14px; background:transparent; border:1px solid rgba(255,255,255,.14);
+    color:#a9a9b0; border-radius:999px; padding:6px 12px; font-size:11.5px; cursor:pointer; letter-spacing:.04em; }
+  .vpoai-reset:hover { color:#fff; border-color:rgba(255,255,255,.4); }
+  .vpoai-feed { position:relative; flex:1; min-height:0; overflow-y:auto; padding: 8px 18px 12px; display:flex; flex-direction:column; gap:14px;
+    max-width:760px; width:100%; margin:0 auto; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
+  .vpoai-welcome { margin:auto; text-align:center; color:#8e8f95; font-size:14.5px; line-height:1.6; max-width:420px; padding:0 12px; }
+  .vpoai-welcome strong { color:#f5f5f7; font-weight:600; }
+  .vpoai-turn { display:flex; flex-direction:column; gap:6px; max-width:92%; animation: vpoai-in .25s var(--ease-out) both; }
+  .vpoai-turn.user { align-self:flex-end; align-items:flex-end; }
+  .vpoai-turn.model { align-self:flex-start; align-items:flex-start; }
+  .vpoai-who { font-size:10.5px; letter-spacing:.18em; text-transform:uppercase; color:#6f6f77; padding:0 4px; }
+  .vpoai-bubble { font-size:16px; line-height:1.55; white-space:pre-wrap; word-break:break-word; padding:11px 15px; border-radius:18px; }
+  .vpoai-turn.user .vpoai-bubble { background: var(--accent-glass-bg); border:1px solid var(--accent-glass-border); color:#fff; border-bottom-right-radius:6px; }
+  .vpoai-turn.user .vpoai-bubble.pending { color:#c9c9cf; font-style:italic; }
+  .vpoai-turn.model .vpoai-bubble { background:rgba(255,255,255,.045); border:1px solid rgba(255,255,255,.08); border-bottom-left-radius:6px; }
+  .vpoai-turn.model .vpoai-bubble:empty::after { content:"…"; color:#6f6f77; }
+  .vpoai-live { align-self:center; text-align:center; font-size:20px; line-height:1.45; color:#fff; padding:6px 12px; min-height:30px; max-width:640px; }
+  .vpoai-live .interim { color:#8e8f95; }
+  .vpoai-live.placeholder { color:#6f6f77; font-size:15px; }
+  .vpoai-sources { display:flex; flex-wrap:wrap; gap:6px; padding:0 2px; }
+  .vpoai-source { font-size:11px; color:#a9a9b0; text-decoration:none; padding:4px 9px; border-radius:999px; border:1px solid rgba(255,255,255,.12);
+    background:rgba(255,255,255,.03); max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .vpoai-source:hover { color:#fff; border-color:rgba(255,255,255,.35); }
+  .vpoai-wave { position:relative; width:100%; max-width:720px; margin:0 auto; height:96px; display:block; }
+  .vpoai-wave canvas { width:100%; height:100%; display:block; }
+  .vpoai-states { display:flex; justify-content:center; gap:22px; margin-top:2px; }
+  .vpoai-state { display:flex; align-items:center; gap:7px; font-size:11px; letter-spacing:.2em; text-transform:uppercase; color:#55555c; transition: color .25s; }
+  .vpoai-state i { width:6px; height:6px; border-radius:50%; background:#2e2e33; transition: background .25s, box-shadow .25s; }
+  .vpoai-state.on { color:#f5f5f7; }
+  .vpoai-state.on i { background:#fff; box-shadow:0 0 10px rgba(255,255,255,.7); }
+  .vpoai-state.on.listening i { background:#fff; }
+  .vpoai-state.on.speaking i { background:#3fc6d1; box-shadow:0 0 10px rgba(63,198,209,.8); }
+  .vpoai-state.on.processing i { animation: vpoai-blink 1s ease-in-out infinite; }
+  .vpoai-controls { display:flex; flex-direction:column; align-items:center; gap:14px; padding: 10px 16px 0; }
+  .vpoai-mic-wrap { position:relative; width:112px; height:112px; display:flex; align-items:center; justify-content:center; }
+  .vpoai-ring { position:absolute; inset:0; border-radius:50%; border:1.5px solid rgba(255,255,255,.22); opacity:0; pointer-events:none; }
+  .vpoai-mic-wrap.listening .vpoai-ring { animation: vpoai-ring 1.6s ease-out infinite; }
+  .vpoai-mic-wrap.listening .vpoai-ring.r2 { animation-delay:.55s; }
+  .vpoai-mic-wrap.processing .vpoai-ring { opacity:1; border-color:transparent; border-top-color:rgba(255,255,255,.7); animation: vpoai-spin 1s linear infinite; }
+  .vpoai-mic-wrap.speaking .vpoai-ring { opacity:1; border-color:rgba(63,198,209,.45); animation: vpoai-breathe 1.8s ease-in-out infinite; }
+  .vpoai-mic { width:78px; height:78px; border-radius:50%; background:#fff; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 14px 40px rgba(255,255,255,.18), 0 0 60px rgba(63,198,209,.12);
+    transition: transform .15s var(--ease-out), box-shadow .25s; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  .vpoai-mic:active { transform:scale(.94); }
+  .vpoai-mic:disabled { opacity:.5; cursor:default; }
+  .vpoai-mic svg { width:30px; height:30px; }
+  .vpoai-mic-wrap.listening .vpoai-mic { box-shadow: 0 0 0 6px rgba(255,255,255,.1), 0 14px 40px rgba(255,255,255,.3); }
+  .vpoai-hint { font-size:12.5px; color:#6f6f77; text-align:center; min-height:18px; letter-spacing:.02em; }
+  .vpoai-hint.err { color:#edbab6; }
+  .vpoai-type { display:flex; gap:8px; width:100%; max-width:560px; }
+  .vpoai-type input { flex:1; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.12); border-radius:999px; padding:11px 16px;
+    color:#f5f5f7; font-size:14px; font-family:inherit; outline:none; }
+  .vpoai-type input:focus { border-color:rgba(255,255,255,.4); }
+  .vpoai-type button { background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.16); color:#fff; border-radius:999px; padding:0 16px; font-size:13px; font-weight:600; cursor:pointer; }
+  .vpoai-type button:disabled { opacity:.4; cursor:default; }
+  @keyframes vpoai-ring { 0% { transform:scale(.7); opacity:.8; } 100% { transform:scale(1.25); opacity:0; } }
+  @keyframes vpoai-spin { to { transform:rotate(360deg); } }
+  @keyframes vpoai-breathe { 0%,100% { transform:scale(.92); opacity:.5; } 50% { transform:scale(1.04); opacity:1; } }
+  @keyframes vpoai-blink { 0%,100% { opacity:1; } 50% { opacity:.25; } }
+  @keyframes vpoai-in { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  @media (max-width:640px) {
+    .vpoai-head { padding: 30px 12px 4px; }
+    .vpoai-bubble { font-size:15px; }
+    .vpoai-live { font-size:18px; }
+    .vpoai-states { gap:14px; }
+    .vpoai-state { font-size:10px; letter-spacing:.14em; }
+    .vpoai-wave { height:84px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .vpoai-ring, .vpoai-turn { animation:none !important; } }
+`;
+
+function newId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+}
+
+export default function VpoAiPage() {
+  const router = useRouter();
+  const { data: session, status: sessionStatus } = useSession();
+  const invalid = (session?.user as { invalid?: boolean } | undefined)?.invalid;
+  const roles = (session?.user as { roles?: string[] } | undefined)?.roles ?? [];
+  const authorized = sessionStatus === "authenticated" && !invalid && roles.length > 0;
+  const firstName = session?.user?.name?.split(" ")[0] ?? null;
+
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [liveFinal, setLiveFinal] = useState("");
+  const [liveInterim, setLiveInterim] = useState("");
+  const [hint, setHint] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
+  const [caps, setCaps] = useState<Capabilities | null>(null);
+
+  const phaseRef = useRef<Phase>("idle");
+  const captureRef = useRef<MicCapture | null>(null);
+  const transcriberRef = useRef<LiveTranscriber | null>(null);
+  const transcriberEnd = useRef<{ promise: Promise<string>; resolve: (t: string) => void } | null>(null);
+  const liveFinalRef = useRef("");
+  const liveInterimRef = useRef("");
+  const silenceTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const speakerRef = useRef<Speaker | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const turnsRef = useRef<Turn[]>([]);
+  const feedRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const updatePhase = useCallback((p: Phase) => {
+    phaseRef.current = p;
+    setPhase(p);
+  }, []);
+
+  useEffect(() => {
+    turnsRef.current = turns;
+  }, [turns]);
+
+  useEffect(() => {
+    if (sessionStatus === "unauthenticated" || (sessionStatus === "authenticated" && (invalid || roles.length === 0))) {
+      router.replace("/");
+    }
+  }, [sessionStatus, invalid, roles.length, router]);
+
+  useEffect(() => {
+    if (!authorized) return;
+    fetch("/api/ai/chat")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: Capabilities | null) => d && setCaps(d))
+      .catch(() => {});
+    // Chrome carga las voces de SpeechSynthesis de forma asíncrona: pedirlas
+    // acá hace que estén listas para la primera respuesta.
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+    }
+  }, [authorized]);
+
+  useEffect(() => {
+    feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
+  }, [turns, liveFinal, liveInterim, phase]);
+
+  // Limpieza total al salir de la pantalla: micrófono cerrado, voz
+  // cortada, request abortado.
+  useEffect(() => {
+    return () => {
+      if (silenceTimer.current) clearInterval(silenceTimer.current);
+      transcriberRef.current?.abort();
+      captureRef.current?.stop();
+      speakerRef.current?.cancel();
+      abortRef.current?.abort();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    };
+  }, []);
+
+  // --- Ondas ---------------------------------------------------------------
+  // Depende de `authorized` porque el canvas recién se monta cuando la
+  // sesión está confirmada: si el efecto corriera una sola vez, al primer
+  // render (sin canvas) no encontraría nada que dibujar y no volvería a
+  // intentarlo.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let raf = 0;
+    const freq = new Uint8Array(512);
+    const smooth = new Float32Array(BARS);
+    const start = performance.now();
+
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const p = phaseRef.current;
+      const t = (performance.now() - start) / 1000;
+      let analyser: AnalyserNode | null = null;
+      if (p === "listening") analyser = captureRef.current?.analyser ?? null;
+      else if (p === "speaking") analyser = speakerRef.current?.analyser() ?? null;
+
+      const target = new Float32Array(BARS);
+      if (analyser) {
+        analyser.getByteFrequencyData(freq);
+        const sampleRate = analyser.context.sampleRate;
+        const binHz = sampleRate / analyser.fftSize;
+        // Banda de la voz (~80 Hz a ~4 kHz) repartida en escala cuadrática,
+        // así los graves no se comen todas las barras.
+        const maxBin = Math.min(freq.length - 1, Math.floor(4000 / binHz));
+        const minBin = Math.max(1, Math.floor(80 / binHz));
+        for (let i = 0; i < BARS; i++) {
+          const f = i / (BARS - 1);
+          const bin = Math.round(minBin + (maxBin - minBin) * f * f);
+          const bin2 = Math.min(maxBin, bin + 1);
+          const v = Math.max(freq[bin], freq[bin2]) / 255;
+          target[i] = Math.pow(v, 1.35);
+        }
+      } else if (p === "speaking") {
+        // Voz del dispositivo: no hay acceso al audio, se anima una onda
+        // orgánica con la cadencia de alguien hablando.
+        const env = 0.55 + 0.45 * Math.sin(t * 2.1) * Math.sin(t * 0.7 + 1.3);
+        for (let i = 0; i < BARS; i++) {
+          const x = i / BARS;
+          const shape = Math.exp(-Math.pow((x - 0.5) * 2.6, 2));
+          target[i] = Math.max(0, (0.18 + 0.5 * Math.abs(Math.sin(t * 5.3 + i * 0.55)) * env) * shape);
+        }
+      } else if (p === "processing") {
+        for (let i = 0; i < BARS; i++) target[i] = 0.06 + 0.05 * Math.sin(t * 2.4 + i * 0.28);
+      } else {
+        for (let i = 0; i < BARS; i++) target[i] = 0.025 + 0.012 * Math.sin(t * 1.2 + i * 0.35);
+      }
+
+      const gap = 3;
+      const bw = Math.max(2, (w - gap * (BARS - 1)) / BARS);
+      const mid = h / 2;
+      const color =
+        p === "speaking" ? "#3fc6d1" : p === "listening" ? "#ffffff" : p === "processing" ? "#9a9aa2" : "#55555c";
+      ctx.fillStyle = color;
+      for (let i = 0; i < BARS; i++) {
+        smooth[i] += (target[i] - smooth[i]) * (target[i] > smooth[i] ? 0.5 : 0.18);
+        const bh = Math.max(2, smooth[i] * h * 0.92);
+        const x = i * (bw + gap);
+        const r = Math.min(bw / 2, 3);
+        ctx.beginPath();
+        ctx.roundRect(x, mid - bh / 2, bw, bh, r);
+        ctx.fill();
+      }
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [authorized]);
+
+  // --- Escucha -------------------------------------------------------------
+  const stopSilenceWatch = () => {
+    if (silenceTimer.current) clearInterval(silenceTimer.current);
+    silenceTimer.current = null;
+  };
+
+  const send = useCallback(
+    async (payload: { message?: string; audio?: { mimeType: string; data: string } }) => {
+      setError(null);
+      setHint(null);
+      abortRef.current?.abort();
+      const abort = new AbortController();
+      abortRef.current = abort;
+
+      const userId = newId();
+      const modelId = newId();
+      const history = turnsRef.current.filter((t) => !t.pending && t.content).map((t) => ({ role: t.role, content: t.content }));
+      setTurns((prev) => [
+        ...prev,
+        { id: userId, role: "user", content: payload.message ?? "Escuchando lo que dijiste…", pending: !payload.message },
+        { id: modelId, role: "model", content: "" },
+      ]);
+      setLiveFinal("");
+      setLiveInterim("");
+      liveFinalRef.current = "";
+      liveInterimRef.current = "";
+      updatePhase("processing");
+
+      const speakerOpts = {
+        onStart: () => {
+          if (phaseRef.current === "processing") updatePhase("speaking");
+        },
+        onIdle: () => {
+          if (phaseRef.current === "speaking" || phaseRef.current === "processing") updatePhase("idle");
+          speakerRef.current = null;
+        },
+        onError: (msg: string) => setError(msg),
+      };
+      speakerRef.current?.cancel();
+      const speaker = caps?.tts ? createGeminiSpeaker(speakerOpts) : createBrowserSpeaker(speakerOpts);
+      speakerRef.current = speaker;
+      const chunker = createSentenceChunker({ minChars: caps?.tts ? 80 : 1, onChunk: (c) => speaker.enqueue(c) });
+
+      const patchTurn = (id: string, patch: Partial<Turn> | ((t: Turn) => Partial<Turn>)) =>
+        setTurns((prev) => prev.map((t) => (t.id === id ? { ...t, ...(typeof patch === "function" ? patch(t) : patch) } : t)));
+
+      try {
+        const res = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: payload.message, audio: payload.audio, history }),
+          signal: abort.signal,
+        });
+        if (!res.ok || !res.body) {
+          const d = await res.json().catch(() => null);
+          throw new Error(d?.error || "VPO AI no pudo responder.");
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let gotText = false;
+        let failed: string | null = null;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buffer.indexOf("\n")) >= 0) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            if (!line) continue;
+            let ev: Record<string, unknown>;
+            try {
+              ev = JSON.parse(line);
+            } catch {
+              continue;
+            }
+            if (typeof ev.text === "string") {
+              gotText = true;
+              const text = ev.text;
+              patchTurn(modelId, (t) => ({ content: t.content + text }));
+              chunker.push(text);
+            } else if (typeof ev.transcript === "string") {
+              patchTurn(userId, { content: ev.transcript || "(no se entendió)", pending: false });
+            } else if (Array.isArray(ev.sources)) {
+              patchTurn(modelId, { sources: ev.sources as Source[] });
+            } else if (Array.isArray(ev.queries)) {
+              patchTurn(modelId, { queries: ev.queries as string[] });
+            } else if (typeof ev.error === "string") {
+              failed = ev.error;
+            }
+          }
+        }
+        if (failed && !gotText) throw new Error(failed);
+        if (failed) setError(failed);
+        chunker.flush();
+        speaker.finish();
+        patchTurn(userId, (t) => (t.pending ? { pending: false, content: "(audio)" } : {}));
+        if (!gotText) {
+          speaker.cancel();
+          speakerRef.current = null;
+          updatePhase("idle");
+        }
+      } catch (err) {
+        if (abort.signal.aborted) return;
+        speaker.cancel();
+        speakerRef.current = null;
+        setTurns((prev) => prev.filter((t) => t.id !== modelId && !(t.id === userId && t.pending)));
+        setError(err instanceof Error ? err.message : "VPO AI no pudo responder.");
+        updatePhase("idle");
+      }
+    },
+    [caps?.tts, updatePhase]
+  );
+
+  const finishListening = useCallback(async () => {
+    stopSilenceWatch();
+    const capture = captureRef.current;
+    if (!capture) return;
+    captureRef.current = null;
+    updatePhase("processing");
+    const { wav, hadSpeech } = capture.stop();
+
+    // Le da al reconocimiento nativo un momento para cerrar la última frase
+    // (onend llega después de stop()), sin colgar la respuesta si no llega.
+    const transcriber = transcriberRef.current;
+    transcriberRef.current = null;
+    let finalText = liveFinalRef.current.trim();
+    if (transcriber && transcriberEnd.current) {
+      transcriber.stop();
+      const settled = await Promise.race([transcriberEnd.current.promise, new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+      if (typeof settled === "string" && settled.trim()) finalText = settled.trim();
+      transcriberEnd.current = null;
+    }
+    const text = finalText || liveInterimRef.current.trim();
+    if (text) {
+      await send({ message: text });
+      return;
+    }
+    if (hadSpeech && wav.size > 44) {
+      const data = await blobToBase64(wav);
+      await send({ audio: { mimeType: "audio/wav", data } });
+      return;
+    }
+    updatePhase("idle");
+    setLiveFinal("");
+    setLiveInterim("");
+    setHint("No escuché nada. Tocá el micrófono y hablá.");
+  }, [send, updatePhase]);
+
+  const startListening = useCallback(async () => {
+    setError(null);
+    setHint(null);
+    if (speakerRef.current) {
+      speakerRef.current.cancel();
+      speakerRef.current = null;
+    }
+    abortRef.current?.abort();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Este navegador no permite usar el micrófono. Probá con Chrome o Safari, o escribí tu consulta abajo.");
+      return;
+    }
+    let capture: MicCapture;
+    try {
+      capture = await startMicCapture();
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : "";
+      setError(
+        name === "NotAllowedError" || name === "SecurityError"
+          ? "Necesito permiso para usar el micrófono. Habilitalo en el navegador y volvé a tocar el botón."
+          : "No pude abrir el micrófono. Revisá que ningún otro programa lo esté usando."
+      );
+      return;
+    }
+    captureRef.current = capture;
+    liveFinalRef.current = "";
+    liveInterimRef.current = "";
+    setLiveFinal("");
+    setLiveInterim("");
+    updatePhase("listening");
+
+    if (speechRecognitionSupported()) {
+      let resolve: (t: string) => void = () => {};
+      const promise = new Promise<string>((r) => (resolve = r));
+      transcriberEnd.current = { promise, resolve };
+      transcriberRef.current = startLiveTranscriber({
+        lang: "es-AR",
+        onUpdate: (f, i) => {
+          liveFinalRef.current = f;
+          liveInterimRef.current = i;
+          setLiveFinal(f);
+          setLiveInterim(i);
+        },
+        onEnd: (f) => {
+          liveFinalRef.current = f;
+          transcriberEnd.current?.resolve(f);
+        },
+      });
+    }
+
+    const startedAt = Date.now();
+    let lastSpeechAt = 0;
+    silenceTimer.current = setInterval(() => {
+      const cap = captureRef.current;
+      if (!cap) return stopSilenceWatch();
+      const now = Date.now();
+      const talking = cap.level() > SPEECH_LEVEL || !!liveInterimRef.current;
+      if (talking) lastSpeechAt = now;
+      const spoke = lastSpeechAt > 0 || !!liveFinalRef.current;
+      if ((spoke && now - lastSpeechAt > SILENCE_MS) || now - startedAt > MAX_LISTEN_MS) {
+        void finishListening();
+      }
+    }, 100);
+  }, [finishListening, updatePhase]);
+
+  const onMicTap = useCallback(() => {
+    const p = phaseRef.current;
+    if (p === "idle" || p === "speaking") void startListening();
+    else if (p === "listening") void finishListening();
+    else if (p === "processing") {
+      abortRef.current?.abort();
+      speakerRef.current?.cancel();
+      speakerRef.current = null;
+      setTurns((prev) => prev.filter((t) => !(t.role === "model" && !t.content) && !t.pending));
+      updatePhase("idle");
+    }
+  }, [startListening, finishListening, updatePhase]);
+
+  const onTypedSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = typed.trim();
+    if (!text) return;
+    if (phaseRef.current === "listening") {
+      stopSilenceWatch();
+      transcriberRef.current?.abort();
+      transcriberRef.current = null;
+      captureRef.current?.stop();
+      captureRef.current = null;
+    }
+    setTyped("");
+    void send({ message: text });
+  };
+
+  const reset = () => {
+    abortRef.current?.abort();
+    speakerRef.current?.cancel();
+    speakerRef.current = null;
+    stopSilenceWatch();
+    transcriberRef.current?.abort();
+    transcriberRef.current = null;
+    captureRef.current?.stop();
+    captureRef.current = null;
+    setTurns([]);
+    setLiveFinal("");
+    setLiveInterim("");
+    setError(null);
+    setHint(null);
+    updatePhase("idle");
+  };
+
+  if (!authorized) {
+    return (
+      <div className="vpoai">
+        <style>{STYLES}</style>
+      </div>
+    );
+  }
+
+  const micLabel =
+    phase === "idle" ? "Tocá para hablar" : phase === "listening" ? "Te escucho… tocá para enviar" : phase === "processing" ? "Pensando… tocá para cancelar" : "Tocá para interrumpir";
+
+  return (
+    <div className="vpoai">
+      <style>{STYLES}</style>
+      <header className="vpoai-head">
+        <VpoAiLogo height={56} />
+        {turns.length > 0 && (
+          <button type="button" className="vpoai-reset" onClick={reset}>
+            Nueva
+          </button>
+        )}
+      </header>
+
+      <div className="vpoai-feed" ref={feedRef}>
+        {turns.length === 0 && phase === "idle" && (
+          <div className="vpoai-welcome">
+            <strong>{firstName ? `Hola, ${firstName}.` : "Hola."}</strong> Preguntame lo que necesites de la industria: releases, distribución, splits, contratos, regalías, marketing, lo que sea.
+            {caps && !caps.configured && <div style={{ marginTop: 10, color: "#edbab6" }}>Falta configurar GEMINI_API_KEY en el servidor.</div>}
+          </div>
+        )}
+        {turns.map((t) => (
+          <div key={t.id} className={`vpoai-turn ${t.role}`}>
+            <div className="vpoai-who">{t.role === "user" ? "Vos" : "VPO AI"}</div>
+            <div className={`vpoai-bubble${t.pending ? " pending" : ""}`}>{t.content}</div>
+            {t.sources && t.sources.length > 0 && (
+              <div className="vpoai-sources">
+                {t.sources.slice(0, 6).map((s) => (
+                  <a key={s.uri} href={s.uri} target="_blank" rel="noreferrer" className="vpoai-source" title={s.title}>
+                    {s.title}
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+        {phase === "listening" && (
+          <div className={`vpoai-live${!liveFinal && !liveInterim ? " placeholder" : ""}`} aria-live="polite">
+            {liveFinal || liveInterim ? (
+              <>
+                {liveFinal}
+                {liveInterim && <span className="interim">{liveFinal ? " " : ""}{liveInterim}</span>}
+              </>
+            ) : speechRecognitionSupported() ? (
+              "Hablá…"
+            ) : (
+              "Grabando… (la transcripción aparece al enviar)"
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="vpoai-wave" aria-hidden>
+        <canvas ref={canvasRef} />
+      </div>
+      <div className="vpoai-states" aria-label={`Estado: ${PHASES.find((p) => p.key === phase)?.label}`}>
+        {PHASES.map((p) => (
+          <div key={p.key} className={`vpoai-state ${p.key}${phase === p.key ? " on" : ""}`}>
+            <i /> {p.label}
+          </div>
+        ))}
+      </div>
+
+      <div className="vpoai-controls">
+        <div className={`vpoai-mic-wrap ${phase}`}>
+          <span className="vpoai-ring" />
+          <span className="vpoai-ring r2" />
+          <button type="button" className="vpoai-mic" onClick={onMicTap} aria-label={micLabel} title={micLabel}>
+            {phase === "listening" ? (
+              <svg viewBox="0 0 24 24" fill="#0a0a0c" aria-hidden>
+                <rect x="6" y="6" width="12" height="12" rx="3" />
+              </svg>
+            ) : phase === "processing" ? (
+              <svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0c" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0c" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <rect x="9" y="3" width="6" height="11" rx="3" fill="#0a0a0c" stroke="none" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" />
+              </svg>
+            )}
+          </button>
+        </div>
+        <div className={`vpoai-hint${error ? " err" : ""}`} role={error ? "alert" : undefined}>
+          {error ?? hint ?? micLabel}
+        </div>
+        <form className="vpoai-type" onSubmit={onTypedSubmit}>
+          <input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder="O escribí tu consulta…"
+            maxLength={4000}
+            aria-label="Escribir consulta"
+          />
+          <button type="submit" disabled={!typed.trim() || phase === "processing"}>
+            Enviar
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -70,7 +70,9 @@ export default function ArAgentWidget() {
   const invalid = (session?.user as { invalid?: boolean } | undefined)?.invalid;
 
   const canUse = sessionStatus === "authenticated" && !invalid && !!user && hasPermission(user, "editar_ar");
-  const hidden = pathname === "/" || !canUse;
+  // En /ai (VPO AI) la pantalla es de voz a pantalla completa y la burbuja
+  // taparía el botón de enviar en el celular.
+  const hidden = pathname === "/" || pathname === "/ai" || !canUse;
 
   const [open, setOpen] = useState(false);
   const [persona, setPersona] = useState<Persona | null>(null);

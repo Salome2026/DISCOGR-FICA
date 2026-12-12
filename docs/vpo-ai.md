@@ -4,21 +4,23 @@ Pantalla de conversación por voz de la plataforma: `/ai`.
 
 ## Acceso (etapa de prueba)
 
-Mientras se prueba, VPO AI está limitado a **una sola cuenta**: la de admin
-de Salomé. La lista vive en `lib/vpoAiAccess.ts` y se identifica por el
-email de la sesión (la clave primaria de `app_users`, comparado sin
-distinguir mayúsculas) más el rol `admin`. Para cualquier otra cuenta, con
-cualquier rol y también en los previews de Vercel:
+Mientras se prueba, VPO AI está limitado a **una sola cuenta**: la de
+Salomé. La lista vive en `lib/vpoAiAccess.ts` y se identifica **solo por
+el email de la sesión** (la clave primaria de `app_users`, comparado sin
+distinguir mayúsculas). A propósito no depende del rol: el rol `admin` es
+el de la card "Label" del ingreso (Label Management) y ninguna cuenta de
+ese módulo tiene que ver VPO AI. Para cualquier otra cuenta, con cualquier
+rol o permiso, también en los previews de Vercel:
 
 - el botón flotante "VPO AI" no aparece,
 - `/ai` responde 404,
 - `/api/ai/chat` y `/api/ai/tts` responden 404.
 
-Para la cuenta habilitada, el acceso está dentro del módulo de admin: el
-botón flotante abajo a la izquierda solo se muestra en las pantallas del
-Centro de control (`/dashboard`, `/admin/*`, catálogo, sellos, streamings,
-etc.) y hay un acceso "VPO AI" en la barra del dashboard. Al volver desde
-`/ai` se vuelve a la pantalla anterior, nunca a otro módulo.
+Para la cuenta habilitada, el acceso está en el área de administración:
+link "VPO AI" en la cabecera de Usuarios y permisos (`/admin/usuarios`) y
+botón flotante solo en `/admin/*`. No está en `/dashboard` (home de
+Label) ni en ningún otro módulo. Al volver desde `/ai` se vuelve a la
+pantalla anterior, nunca a otro módulo.
 
 Cuando se decida en qué módulos se publica, el cambio es solo en
 `lib/vpoAiAccess.ts` (sumar emails, o reemplazar el chequeo por roles o

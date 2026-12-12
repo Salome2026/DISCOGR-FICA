@@ -180,9 +180,9 @@ export default function VpoAiPage() {
     }
   }, [sessionStatus, invalid, roles.length, router]);
 
-  // Cuenta logueada y válida pero que no está habilitada para VPO AI (ver
-  // lib/vpoAiAccess.ts): 404, como si la pantalla no existiera. Nunca se
-  // la manda a otro módulo.
+  // Cuenta logueada y válida pero que no es la habilitada para VPO AI (ver
+  // lib/vpoAiAccess.ts, por email, sin importar el rol): 404, como si la
+  // pantalla no existiera. Nunca se la manda a otro módulo.
   if (sessionStatus === "authenticated" && !invalid && roles.length > 0 && !allowed) {
     notFound();
   }

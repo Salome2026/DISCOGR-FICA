@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
 import RequirePermission from "@/app/components/RequirePermission";
+import { canUseVpoAi } from "@/lib/vpoAiAccess";
 import QuickAccessPanel from "./QuickAccessPanel";
 import { ROLES_BY_ACCOUNT_TYPE, ROLE_LABELS, type AccountType, type Permission, type Role } from "@/lib/permissions";
 
@@ -26,6 +28,10 @@ export default function AdminUsuarios() {
 }
 
 function AdminUsuariosInner() {
+  // Acceso a VPO AI (etapa de prueba): solo la cuenta habilitada en
+  // lib/vpoAiAccess.ts ve el link; para el resto no existe.
+  const { data: vpoAiSession } = useSession();
+  const showVpoAi = canUseVpoAi(vpoAiSession?.user as { email?: string | null } | undefined);
   const [users, setUsers] = useState<AppUser[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -122,9 +128,16 @@ function AdminUsuariosInner() {
         </div>
         <div className="topbar">
           <h1 style={{ fontSize: 26, fontWeight: 700, margin: 0, letterSpacing: "-.02em" }}>Usuarios y permisos</h1>
-          <button className="btn-primary" onClick={() => setShowCreate(true)}>
-            + Nuevo usuario
-          </button>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            {showVpoAi && (
+              <Link href="/ai" className="btn-ghost" style={{ textDecoration: "none", padding: "9px 14px" }}>
+                VPO AI
+              </Link>
+            )}
+            <button className="btn-primary" onClick={() => setShowCreate(true)}>
+              + Nuevo usuario
+            </button>
+          </div>
         </div>
 
         {error && (

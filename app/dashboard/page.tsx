@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
-import { signOut } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 import { motion, useReducedMotion, animate, type Variants } from "framer-motion";
 import { SELLOS, assignSello } from "@/lib/sellos";
 import DrillDown, { Column } from "@/app/components/DrillDown";
@@ -11,6 +11,7 @@ import RankingListeners from "@/app/components/RankingListeners";
 import ReleaseCalendar from "./ReleaseCalendar";
 import RequireRole from "@/app/components/RequireRole";
 import type { Release } from "@/lib/notion";
+import { canUseVpoAi } from "@/lib/vpoAiAccess";
 
 const COLORS = ["#3fc6d1", "#eef0f4", "#9a9da8", "#71737d", "#4d4f57", "#2f3036"];
 
@@ -110,6 +111,10 @@ export default function Dashboard() {
 }
 
 function DashboardInner() {
+  // Link a VPO AI en la barra: solo para la cuenta habilitada en
+  // lib/vpoAiAccess.ts (por email), el resto no ve nada.
+  const { data: vpoAiSession } = useSession();
+  const showVpoAi = canUseVpoAi(vpoAiSession?.user as { email?: string | null } | undefined);
   const [acuerdos, setAcuerdos] = useState<Release[] | null>(null);
   const [acuerdosError, setAcuerdosError] = useState<string | null>(null);
   const [catalogTracks, setCatalogTracks] = useState<CatalogTrack[] | null>(null);
@@ -407,6 +412,7 @@ function DashboardInner() {
             <Link href="/admin/artistas" className="nav-pill">Artistas</Link>
             <Link href="/panel/playlists" className="nav-pill">Playlists</Link>
             <Link href="/cuenta" className="nav-pill">Mi cuenta</Link>
+            {showVpoAi && <Link href="/ai" className="nav-pill">VPO AI</Link>}
             <button
               type="button"
               className="nav-pill"

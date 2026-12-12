@@ -12,20 +12,16 @@
 // Cuando se decida en qué módulos se publica, el cambio es acá: sumar
 // emails a la lista o reemplazar el chequeo por uno de roles/permisos.
 //
+// El botón flotante y los links se muestran en todas las pantallas, pero
+// solo a esta cuenta: como el gate es por email, en ningún otro módulo ni
+// cuenta aparece nada. No se restringe por ruta a propósito: la cuenta
+// entra por la card "Label" al /dashboard, y ahí tiene que encontrarlo.
+//
 // Sin imports de servidor a propósito: lo usan tanto las rutas de API como
-// los componentes cliente (página, launcher, Usuarios y permisos).
+// los componentes cliente (página, launcher, dashboard, Usuarios y permisos).
 const ALLOWED_EMAILS = new Set(["salome@mawzrecords.com"]);
 
 export function canUseVpoAi(user: { email?: string | null } | null | undefined): boolean {
   if (!user?.email) return false;
   return ALLOWED_EMAILS.has(user.email.trim().toLowerCase());
-}
-
-// Rutas del área de administración (Usuarios y permisos, Artistas): el
-// botón flotante "VPO AI" solo aparece ahí. No en /dashboard ni en el
-// resto de las pantallas de Label, ni en ningún otro módulo.
-const ADMIN_AREA_PREFIXES = ["/admin"];
-
-export function isAdminAreaPath(pathname: string): boolean {
-  return ADMIN_AREA_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }

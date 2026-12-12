@@ -16,11 +16,16 @@ rol o permiso, también en los previews de Vercel:
 - `/ai` responde 404,
 - `/api/ai/chat` y `/api/ai/tts` responden 404.
 
-Para la cuenta habilitada, el acceso está en el área de administración:
-link "VPO AI" en la cabecera de Usuarios y permisos (`/admin/usuarios`) y
-botón flotante solo en `/admin/*`. No está en `/dashboard` (home de
-Label) ni en ningún otro módulo. Al volver desde `/ai` se vuelve a la
-pantalla anterior, nunca a otro módulo.
+Para la cuenta habilitada, el acceso aparece en todas las pantallas
+logueadas: botón flotante "VPO AI" abajo a la izquierda, link "VPO AI" en
+la barra del dashboard (donde cae al entrar por la card "Label") y en la
+cabecera de Usuarios y permisos. Como el gate es por email, ninguna otra
+cuenta ve nada de esto en ningún módulo. Al volver desde `/ai` se vuelve a
+la pantalla anterior, nunca a otro módulo.
+
+Si con la cuenta habilitada no aparece el botón: `/api/me` muestra el
+email que trae la sesión; tiene que ser exactamente el de la lista (las
+mayúsculas no importan).
 
 Cuando se decida en qué módulos se publica, el cambio es solo en
 `lib/vpoAiAccess.ts` (sumar emails, o reemplazar el chequeo por roles o

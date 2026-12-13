@@ -7,7 +7,6 @@ import VpoAiLogo from "@/app/components/VpoAiLogo";
 import { canUseVpoAi } from "@/lib/vpoAiAccess";
 import {
   blobToBase64,
-  createBrowserSpeaker,
   createGeminiSpeaker,
   createSentenceChunker,
   speechRecognitionSupported,
@@ -21,17 +20,19 @@ import {
 // VPO AI — pantalla de conversación por voz. Cuatro estados, los mismos de
 // la referencia visual: Reposo (esperando), Escucha (micrófono abierto,
 // ondas con el nivel real de la voz y transcripción en vivo), Proceso
-// (pensando/buscando) y Voz (leyendo la respuesta, que además va
-// apareciendo en texto a medida que llega del servidor).
+// (pensando/buscando, con la respuesta apareciendo en texto a medida que
+// llega del servidor) y Voz (solo con la voz de Gemini habilitada; la voz
+// del navegador se sacó a pedido de Salomé porque suena rara).
 //
 // Flujo de un turno: tap en el micrófono → getUserMedia + reconocimiento
 // de voz nativo del navegador para el texto en vivo + grabación cruda a
-// WAV. Se corta solo tras ~1.6 s de silencio (o con otro tap). Si el
+// WAV. Se corta solo tras ~1 s de silencio (o con otro tap). Si el
 // navegador transcribió, se manda el texto (más rápido); si no pudo (sin
 // SpeechRecognition, o no devolvió nada), se manda el WAV y Gemini
 // transcribe y responde en la misma llamada. La respuesta llega en
-// streaming (NDJSON, ver app/api/ai/chat/route.ts) y se empieza a leer en
-// voz alta desde la primera oración completa, sin esperar el final.
+// streaming (NDJSON, ver app/api/ai/chat/route.ts) y se muestra palabra a
+// palabra; con la voz de Gemini activa, además se lee desde la primera
+// oración completa sin esperar el final.
 
 type Phase = "idle" | "listening" | "processing" | "speaking";
 type Source = { title: string; uri: string };
@@ -45,7 +46,9 @@ const PHASES: { key: Phase; label: string }[] = [
   { key: "speaking", label: "Voz" },
 ];
 
-const SILENCE_MS = 1600;
+// Corte por silencio: lo justo para una pausa entre frases sin que se
+// sienta que "no termina de escuchar".
+const SILENCE_MS = 1000;
 const MAX_LISTEN_MS = 60_000;
 const SPEECH_LEVEL = 0.012;
 const BARS = 48;
@@ -193,12 +196,6 @@ export default function VpoAiPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: Capabilities | null) => d && setCaps(d))
       .catch(() => {});
-    // Chrome carga las voces de SpeechSynthesis de forma asíncrona: pedirlas
-    // acá hace que estén listas para la primera respuesta.
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.getVoices();
-      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
-    }
   }, [authorized]);
 
   useEffect(() => {
@@ -214,7 +211,6 @@ export default function VpoAiPage() {
       captureRef.current?.stop();
       speakerRef.current?.cancel();
       abortRef.current?.abort();
-      if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
     };
   }, []);
 
@@ -340,10 +336,12 @@ export default function VpoAiPage() {
         },
         onError: (msg: string) => setError(msg),
       };
+      // Voz solo con Gemini habilitado (VPO_AI_TTS); si no, la respuesta es
+      // texto en streaming y nada más: ni voz del navegador ni estado "Voz".
       speakerRef.current?.cancel();
-      const speaker = caps?.tts ? createGeminiSpeaker(speakerOpts) : createBrowserSpeaker(speakerOpts);
+      const speaker: Speaker | null = caps?.tts ? createGeminiSpeaker(speakerOpts) : null;
       speakerRef.current = speaker;
-      const chunker = createSentenceChunker({ minChars: caps?.tts ? 80 : 1, onChunk: (c) => speaker.enqueue(c) });
+      const chunker = createSentenceChunker({ minChars: 80, onChunk: (c) => speaker?.enqueue(c) });
 
       const patchTurn = (id: string, patch: Partial<Turn> | ((t: Turn) => Partial<Turn>)) =>
         setTurns((prev) => prev.map((t) => (t.id === id ? { ...t, ...(typeof patch === "function" ? patch(t) : patch) } : t)));
@@ -398,16 +396,17 @@ export default function VpoAiPage() {
         if (failed && !gotText) throw new Error(failed);
         if (failed) setError(failed);
         chunker.flush();
-        speaker.finish();
         patchTurn(userId, (t) => (t.pending ? { pending: false, content: "(audio)" } : {}));
-        if (!gotText) {
-          speaker.cancel();
+        if (speaker && gotText) {
+          speaker.finish();
+        } else {
+          speaker?.cancel();
           speakerRef.current = null;
           updatePhase("idle");
         }
       } catch (err) {
         if (abort.signal.aborted) return;
-        speaker.cancel();
+        speaker?.cancel();
         speakerRef.current = null;
         setTurns((prev) => prev.filter((t) => t.id !== modelId && !(t.id === userId && t.pending)));
         setError(err instanceof Error ? err.message : "VPO AI no pudo responder.");
@@ -425,15 +424,20 @@ export default function VpoAiPage() {
     updatePhase("processing");
     const { wav, hadSpeech } = capture.stop();
 
-    // Le da al reconocimiento nativo un momento para cerrar la última frase
-    // (onend llega después de stop()), sin colgar la respuesta si no llega.
+    // Si el reconocimiento ya cerró la frase y no hay texto provisorio
+    // pendiente, se manda ya mismo: esperar su onend solo sumaba hasta
+    // 1,5 s antes de la primera palabra. Solo si quedó algo provisorio se le
+    // da un momento corto para que lo confirme.
     const transcriber = transcriberRef.current;
     transcriberRef.current = null;
     let finalText = liveFinalRef.current.trim();
+    const interimPending = !!liveInterimRef.current.trim();
     if (transcriber && transcriberEnd.current) {
       transcriber.stop();
-      const settled = await Promise.race([transcriberEnd.current.promise, new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
-      if (typeof settled === "string" && settled.trim()) finalText = settled.trim();
+      if (!finalText || interimPending) {
+        const settled = await Promise.race([transcriberEnd.current.promise, new Promise<null>((r) => setTimeout(() => r(null), 700))]);
+        if (typeof settled === "string" && settled.trim()) finalText = settled.trim();
+      }
       transcriberEnd.current = null;
     }
     const text = finalText || liveInterimRef.current.trim();
@@ -571,7 +575,7 @@ export default function VpoAiPage() {
   }
 
   const micLabel =
-    phase === "idle" ? "Tocá para hablar" : phase === "listening" ? "Te escucho… tocá para enviar" : phase === "processing" ? "Pensando… tocá para cancelar" : "Tocá para interrumpir";
+    phase === "idle" ? "Tocá para hablar" : phase === "listening" ? "Te escucho… tocá para enviar" : phase === "processing" ? "Respondiendo… tocá para cancelar" : "Tocá para interrumpir";
 
   return (
     <div className="vpoai">
@@ -627,7 +631,7 @@ export default function VpoAiPage() {
         <canvas ref={canvasRef} />
       </div>
       <div className="vpoai-states" aria-label={`Estado: ${PHASES.find((p) => p.key === phase)?.label}`}>
-        {PHASES.map((p) => (
+        {PHASES.filter((p) => p.key !== "speaking" || caps?.tts).map((p) => (
           <div key={p.key} className={`vpoai-state ${p.key}${phase === p.key ? " on" : ""}`}>
             <i /> {p.label}
           </div>

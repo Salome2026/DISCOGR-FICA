@@ -224,6 +224,8 @@ export function startLiveTranscriber(opts: {
 }
 
 // --- Voz de la respuesta ---------------------------------------------------
+// Solo la voz de Gemini (VPO_AI_TTS). La lectura con SpeechSynthesis del
+// navegador se sacó a pedido de Salomé: las voces del sistema suenan raras.
 
 export type Speaker = {
   // Encola un fragmento (una o varias oraciones). Arranca solo.
@@ -235,85 +237,6 @@ export type Speaker = {
   // Analizador real del audio reproducido (solo voz Gemini) para las ondas.
   analyser: () => AnalyserNode | null;
 };
-
-function pickVoice(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-  const prefs = ["es-AR", "es-UY", "es-MX", "es-US", "es-419", "es-ES", "es"];
-  for (const p of prefs) {
-    // Entre varias del mismo idioma, las "premium"/"enhanced"/de Google
-    // suenan mucho mejor que la básica del sistema.
-    const matches = voices.filter((v) => v.lang.replace("_", "-").toLowerCase().startsWith(p.toLowerCase()));
-    if (!matches.length) continue;
-    const nice = matches.find((v) => /premium|enhanced|natural|neural|google/i.test(v.name));
-    return nice ?? matches[0];
-  }
-  return voices.find((v) => v.lang.toLowerCase().startsWith("es")) ?? null;
-}
-
-// Voz del dispositivo (gratis, sin red): SpeechSynthesis del navegador.
-export function createBrowserSpeaker(opts: { onStart: () => void; onIdle: () => void; onError: (msg: string) => void }): Speaker {
-  const queue: string[] = [];
-  let speaking = false;
-  let finished = false;
-  let cancelled = false;
-  let started = false;
-
-  const checkIdle = () => {
-    if (!speaking && !queue.length && finished && !cancelled) opts.onIdle();
-  };
-  const next = () => {
-    if (cancelled || speaking) return;
-    const text = queue.shift();
-    if (!text) {
-      checkIdle();
-      return;
-    }
-    speaking = true;
-    if (!started) {
-      started = true;
-      opts.onStart();
-    }
-    const u = new SpeechSynthesisUtterance(text);
-    const voice = pickVoice();
-    if (voice) {
-      u.voice = voice;
-      u.lang = voice.lang;
-    } else {
-      u.lang = "es-AR";
-    }
-    u.rate = 1.04;
-    u.pitch = 1;
-    u.onend = () => {
-      speaking = false;
-      next();
-    };
-    u.onerror = (e) => {
-      speaking = false;
-      if (e.error !== "interrupted" && e.error !== "canceled") opts.onError("No pude reproducir la voz en este dispositivo; la respuesta queda en texto.");
-      next();
-    };
-    window.speechSynthesis.speak(u);
-  };
-
-  return {
-    enqueue: (text) => {
-      if (cancelled || !text.trim()) return;
-      queue.push(text.trim());
-      next();
-    },
-    finish: () => {
-      finished = true;
-      checkIdle();
-    },
-    cancel: () => {
-      cancelled = true;
-      queue.length = 0;
-      window.speechSynthesis.cancel();
-    },
-    analyser: () => null,
-  };
-}
 
 // Voz de Gemini (/api/ai/tts): se pide el audio de cada fragmento apenas
 // llega, se decodifica y se reproduce en orden a través de un AnalyserNode

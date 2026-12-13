@@ -100,20 +100,21 @@ type GeminiStreamChunk = {
   error?: { message?: string };
 };
 
-// Gemini 3+ acepta thinkingConfig.thinkingLevel; los modelos anteriores
-// (2.5) usan thinkingBudget y rechazan el otro con 400. Como el alias
-// "gemini-flash-latest" puede apuntar a cualquiera de los dos según el día,
-// se intenta con la config pedida y, si la API la rechaza, se reintenta sin
-// ella y se recuerda en memoria del proceso para no pagar el 400 en cada
-// mensaje. "low" es a propósito: para hablar, la latencia hasta la primera
-// palabra importa más que un razonamiento largo.
-let thinkingConfigRejected = false;
+// Gemini 3+ acepta thinkingConfig.thinkingLevel ("minimal" | "low" | ...);
+// sin indicarlo, el modelo piensa en nivel alto y tarda varios segundos
+// antes de la primera palabra. Para una conversación hablada lo que se
+// siente como "rápido" es justamente ese tiempo, así que por defecto se
+// pide "minimal" y, si el modelo al que apunta el alias no acepta ese nivel
+// (400), se baja a "low" y después a nada. Cada rechazo se recuerda en
+// memoria del proceso para no pagar el 400 en cada mensaje.
+const THINKING_FALLBACKS = ["minimal", "low"];
+const rejectedThinkingLevels = new Set<string>();
 
-function thinkingConfig(): Record<string, unknown> | null {
-  if (thinkingConfigRejected) return null;
-  const level = (process.env.VPO_AI_THINKING_LEVEL || "low").trim();
-  if (!level || level === "off" || level === "none") return null;
-  return { thinkingLevel: level };
+function thinkingLevels(): string[] {
+  const configured = (process.env.VPO_AI_THINKING_LEVEL || "minimal").trim();
+  if (!configured || configured === "off" || configured === "none") return [];
+  const chain = [configured, ...THINKING_FALLBACKS.filter((l) => l !== configured)];
+  return chain.filter((l) => !rejectedThinkingLevels.has(l));
 }
 
 async function openGeminiStream(body: Record<string, unknown>, apiKey: string, signal?: AbortSignal): Promise<Response> {
@@ -121,18 +122,17 @@ async function openGeminiStream(body: Record<string, unknown>, apiKey: string, s
   const attempt = (b: Record<string, unknown>) =>
     fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b), signal });
 
-  const thinking = thinkingConfig();
-  if (thinking) {
+  for (const level of thinkingLevels()) {
     const withThinking = {
       ...body,
-      generationConfig: { ...(body.generationConfig as Record<string, unknown>), thinkingConfig: thinking },
+      generationConfig: { ...(body.generationConfig as Record<string, unknown>), thinkingConfig: { thinkingLevel: level } },
     };
     const res = await attempt(withThinking);
     if (res.ok) return res;
     const detail = await res.text();
     if (res.status === 400 && /thinking/i.test(detail)) {
-      thinkingConfigRejected = true;
-      return attempt(body);
+      rejectedThinkingLevels.add(level);
+      continue;
     }
     throw new Error(`Gemini API error ${res.status}: ${detail}`);
   }
@@ -199,7 +199,9 @@ export async function* streamVpoAiReply(input: {
     ...(webSearch ? { tools: [{ google_search: {} }] } : {}),
   };
 
+  const startedAt = Date.now();
   const res = await openGeminiStream(body, apiKey, input.signal);
+  let firstTextAt: number | null = null;
 
   // Cuando la entrada es audio, la primera línea de la respuesta es la
   // transcripción (ver TRANSCRIPT_PREFIX) — se retiene hasta tener la línea
@@ -243,9 +245,15 @@ export async function* streamVpoAiReply(input: {
         if (!text) continue;
       }
       emittedAny = true;
+      if (firstTextAt === null) firstTextAt = Date.now();
       yield { text };
     }
   }
+  // Una línea por respuesta en los logs de Vercel, sin contenido: alcanza
+  // para ver dónde se va el tiempo (primera palabra vs. total).
+  console.log(
+    `[vpo-ai] model=${MODEL} search=${webSearch ? 1 : 0} audio=${audioInput ? 1 : 0} ttft=${firstTextAt ? firstTextAt - startedAt : -1}ms total=${Date.now() - startedAt}ms queries=${queries.size}`
+  );
 
   // Audio demasiado corto para que el modelo llegue a un salto de línea:
   // lo que haya quedado retenido se entrega igual.

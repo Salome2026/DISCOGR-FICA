@@ -40,9 +40,12 @@ permisos).
 - **Proceso**: manda el texto transcripto (o, si el navegador no pudo
   transcribir, el audio WAV, que Gemini transcribe y responde en la misma
   llamada). La respuesta llega en streaming.
-- **Voz**: lee la respuesta en voz alta desde la primera oración completa,
-  sin esperar el final, mientras el texto va apareciendo. Tap en el
-  micrófono durante la voz = interrumpir y hablar de nuevo.
+- **Voz** (solo con la voz de Gemini, `VPO_AI_TTS=on`): lee la respuesta
+  desde la primera oración completa, sin esperar el final, mientras el
+  texto va apareciendo. Tap en el micrófono durante la voz = interrumpir.
+  Con la voz apagada (el default) la respuesta es texto en streaming y el
+  estado "Voz" no se muestra. La lectura con la voz del navegador
+  (SpeechSynthesis) se sacó a pedido de Salomé.
 - **Reposo**: esperando. También se puede escribir en vez de hablar.
 
 Estados y referencia visual: fondo negro, lockup "VPO AI / INTELLIGENCE
@@ -75,7 +78,7 @@ Variables opcionales (todas en `.env.local.example`):
 | `VPO_AI_WEB_SEARCH` | apagado | `on` activa la búsqueda automática en Google (grounding). |
 | `VPO_AI_TTS` | apagado | `on` usa la voz de Gemini en vez de la del dispositivo. |
 | `VPO_AI_MODEL` | `gemini-flash-latest` | Modelo de conversación. |
-| `VPO_AI_THINKING_LEVEL` | `low` | Nivel de razonamiento (`off` para desactivarlo). Si el modelo no lo acepta, se reintenta sin él automáticamente. |
+| `VPO_AI_THINKING_LEVEL` | `minimal` | Nivel de razonamiento. `minimal` es el más rápido hasta la primera palabra; si el modelo no lo acepta, baja solo a `low` y después a ninguno. `off` para no pedir ninguno. |
 | `VPO_AI_TTS_MODEL` | `gemini-2.5-flash-preview-tts` | Modelo de voz. |
 | `VPO_AI_TTS_VOICE` | `Kore` | Voz prebuilt de Gemini. |
 
@@ -106,9 +109,8 @@ se queda dentro de las 5.000 gratis del mes.
   de entrada y **USD 10 por millón de tokens de audio** de salida (25
   tokens por segundo de audio). Una respuesta de 20 segundos ≈ 500 tokens
   ≈ USD 0,005. Mil respuestas ≈ USD 5.
-- Sin esto, la voz es la del dispositivo (`SpeechSynthesis`), sin costo y
-  sin red. En iPhone y Android las voces en español son correctas; la de
-  Gemini suena más natural y además permite ondas reales durante "Voz".
+- Sin esto no hay lectura en voz alta: la respuesta es texto en streaming.
+  Con la voz de Gemini las ondas de "Voz" son las del audio real.
 
 La conversación en sí (texto, audio de entrada) se factura como cualquier
 llamada a Gemini Flash que ya hace la plataforma.
@@ -119,9 +121,6 @@ llamada a Gemini Flash que ya hace la plataforma.
   navegador: Chrome (Android y escritorio) y Safari (iOS 14.5+). En
   navegadores sin soporte se graba igual y la transcripción aparece al
   enviar (la hace Gemini con el audio).
-- Con la voz del dispositivo, las ondas de "Voz" son animadas (el
-  navegador no expone el audio de `SpeechSynthesis`); con la voz de Gemini
-  son las del audio real.
 - La conversación vive en la pantalla (no se guarda en base de datos): al
   recargar o tocar "Nueva" arranca de cero. Se mandan los últimos 12
   turnos como contexto.

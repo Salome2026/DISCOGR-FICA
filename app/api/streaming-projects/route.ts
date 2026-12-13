@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
+import { hasPermission } from "@/lib/permissions";
 import {
   listActiveStreamingProjects,
   listAllStreamingProjects,
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const all = searchParams.get("all") === "1";
-  if (all && !user.roles?.includes("admin")) {
+  if (all && !hasPermission(user, "ver_label")) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await getSessionUser(req);
   const email = user?.email;
-  if (!email || !user?.roles?.includes("admin")) {
+  if (!email || !hasPermission(user, "editar_label")) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 

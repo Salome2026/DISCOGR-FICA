@@ -6,7 +6,7 @@ import CatalogTracksPanel from "@/app/components/CatalogTracksPanel";
 
 export default function CatalogoDistribuido() {
   return (
-    <RequireRole allow={["admin"]}>
+    <RequireRole allow={["admin", "label"]}>
       <div className="dash-root bg-atmosphere">
         <style>{`
           .dash-root {

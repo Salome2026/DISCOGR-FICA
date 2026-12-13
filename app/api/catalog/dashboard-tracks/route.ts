@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sql } from "@vercel/postgres";
 import { getSessionUser } from "@/lib/session";
+import { hasPermission } from "@/lib/permissions";
 import { listTracks } from "@/lib/db/catalog";
 import { ensureFonogramasSheetSchema } from "@/lib/db/fonogramasSheet";
 import { normalizeName } from "@/lib/participants";
@@ -15,7 +16,7 @@ import { normalizeName } from "@/lib/participants";
 // to sheet rows.
 export async function GET(req: NextRequest) {
   const user = await getSessionUser(req);
-  if (!user?.email || !user.roles?.includes("admin")) {
+  if (!user?.email || !hasPermission(user, "ver_label")) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 

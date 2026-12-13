@@ -71,7 +71,7 @@ export default function StreamingsIndex() {
   }
 
   return (
-    <RequireRole allow={["admin"]}>
+    <RequireRole allow={["admin", "label"]}>
       <div className="dash-root bg-atmosphere">
         <style>{`
           .dash-root {

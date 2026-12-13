@@ -17,7 +17,7 @@ export default function SelloPage({ params }: { params: Promise<{ nombre: string
   const searchParams = useSearchParams();
   const { data: session } = useSession();
   const roles = (session?.user as { roles?: string[] } | undefined)?.roles ?? [];
-  const canSeeProyectos = roles.includes("admin") || roles.includes("project_manager");
+  const canSeeProyectos = roles.includes("admin") || roles.includes("label") || roles.includes("project_manager");
   // Sellos with an A&R "Proyectos" pre-production pipeline alongside their
   // Lanzamientos — same module/data model for every sello here, just scoped
   // by the `sello` field (see lib/db/rizzvorProjects.ts).

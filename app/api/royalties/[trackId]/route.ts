@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
+import { hasPermission } from "@/lib/permissions";
 import { getSplitsForTrack, setSplitsForTrack, type PartyType } from "@/lib/db/royalties";
 import { getTrack } from "@/lib/db/catalog";
 
 async function requireAdmin(req: NextRequest): Promise<string | null> {
   const user = await getSessionUser(req);
-  if (!user?.email || !user.roles?.includes("admin")) return null;
+  if (!user?.email || !hasPermission(user, "ver_label")) return null;
   return user.email;
 }
 

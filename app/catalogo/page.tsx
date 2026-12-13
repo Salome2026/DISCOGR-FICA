@@ -7,7 +7,7 @@ import RegaliasNetas from "./RegaliasNetas";
 
 export default function Catalogo() {
   return (
-    <RequireRole allow={["admin"]}>
+    <RequireRole allow={["admin", "label"]}>
       <div className="dash-root bg-atmosphere">
         <style>{`
           .dash-root {

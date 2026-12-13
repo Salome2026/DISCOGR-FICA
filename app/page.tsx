@@ -12,17 +12,19 @@ type ModuleOption = { role: string; label: string; home: string };
 // Which module the pre-login card the user clicked corresponds to — lets a
 // multi-module account skip the module picker when the card they picked
 // already says which one they want, instead of asking again after login.
-const CARD_TO_ROLE: Record<Exclude<Card, null>, string> = {
-  label: "admin",
-  pm: "project_manager",
-  legal: "legal",
-  editorial: "editorial",
-  management: "management",
-  booking: "booking",
-  tourmanager: "tourmanager",
-  ar: "ar",
-  cm: "community_manager",
-  op: "op",
+// "Label" es el rol label (gestión de sellos); la cuenta admin también
+// entra por esa card porque comparte el mismo home (/dashboard).
+const CARD_TO_ROLES: Record<Exclude<Card, null>, string[]> = {
+  label: ["label", "admin"],
+  pm: ["project_manager"],
+  legal: ["legal"],
+  editorial: ["editorial"],
+  management: ["management"],
+  booking: ["booking"],
+  tourmanager: ["tourmanager"],
+  ar: ["ar"],
+  cm: ["community_manager"],
+  op: ["op"],
 };
 
 export default function Landing() {
@@ -104,8 +106,8 @@ export default function Landing() {
     // multi-module account — honor it and skip the picker. Only falls back
     // to the picker when that card isn't one of this account's modules
     // (or the account has just one module, which always goes direct).
-    const wantedRole = active ? CARD_TO_ROLE[active] : null;
-    const wantedModule = wantedRole ? availableModules.find((m) => m.role === wantedRole) : undefined;
+    const wantedRoles = active ? CARD_TO_ROLES[active] : [];
+    const wantedModule = wantedRoles.map((r) => availableModules.find((m) => m.role === r)).find(Boolean);
     if (wantedModule) {
       router.push(wantedModule.home);
     } else if (availableModules.length === 1) {

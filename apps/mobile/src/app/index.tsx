@@ -7,7 +7,8 @@ import { hasPermission, type SessionUser } from "@discografica/shared/permission
 import { GlassCard } from "@/components/glass-card";
 
 const ROLE_LABEL: Record<string, string> = {
-  admin: "Label",
+  admin: "Admin",
+  label: "Label",
   project_manager: "Project Manager",
   legal: "Legales",
   editorial: "Publishing",
@@ -32,7 +33,7 @@ const MODULES: { key: string; label: string; route: string; check: (u: SessionUs
   { key: "publishing", label: "Publishing", route: "/publishing", check: (u) => hasPermission(u, "ver_publishing") },
   { key: "pm", label: "PM", route: "/pm", check: (u) => u.roles.includes("admin") || u.roles.includes("project_manager") },
   { key: "playlists", label: "Playlists", route: "/playlists", check: (u) => hasPermission(u, "ver_playlists") },
-  { key: "dashboard", label: "Label (Dashboard)", route: "/dashboard", check: (u) => u.roles.includes("admin") },
+  { key: "dashboard", label: "Label (Dashboard)", route: "/dashboard", check: (u) => hasPermission(u, "ver_label") },
 ];
 
 export default function HomeScreen() {

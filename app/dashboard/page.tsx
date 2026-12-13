@@ -12,6 +12,7 @@ import ReleaseCalendar from "./ReleaseCalendar";
 import RequireRole from "@/app/components/RequireRole";
 import type { Release } from "@/lib/notion";
 import { canUseVpoAi } from "@/lib/vpoAiAccess";
+import { hasPermission, type SessionUser } from "@/lib/permissions";
 
 const COLORS = ["#3fc6d1", "#eef0f4", "#9a9da8", "#71737d", "#4d4f57", "#2f3036"];
 
@@ -104,7 +105,7 @@ function CountUp({ value, reduceMotion }: { value: number; reduceMotion: boolean
 
 export default function Dashboard() {
   return (
-    <RequireRole allow={["admin"]}>
+    <RequireRole allow={["admin", "label"]}>
       <DashboardInner />
     </RequireRole>
   );
@@ -115,6 +116,12 @@ function DashboardInner() {
   // lib/vpoAiAccess.ts (por email), el resto no ve nada.
   const { data: vpoAiSession } = useSession();
   const showVpoAi = canUseVpoAi(vpoAiSession?.user as { email?: string | null } | undefined);
+  // El rol "label" comparte este dashboard con admin, pero no administra
+  // usuarios ni artistas ni entra a A&R: esos accesos se muestran solo a
+  // quien tiene el permiso.
+  const dashUser = vpoAiSession?.user as unknown as SessionUser | undefined;
+  const canAdmin = hasPermission(dashUser, "administrar_usuarios");
+  const canAr = hasPermission(dashUser, "ver_ar");
   const [acuerdos, setAcuerdos] = useState<Release[] | null>(null);
   const [acuerdosError, setAcuerdosError] = useState<string | null>(null);
   const [catalogTracks, setCatalogTracks] = useState<CatalogTrack[] | null>(null);
@@ -408,8 +415,8 @@ function DashboardInner() {
             <span className="nav-pill active">Dashboard</span>
             <Link href="/catalogo" className="nav-pill">Catálogo</Link>
             <Link href="/nuevo" className="nav-pill">+ Nuevo acuerdo</Link>
-            <Link href="/admin/usuarios" className="nav-pill">Usuarios y permisos</Link>
-            <Link href="/admin/artistas" className="nav-pill">Artistas</Link>
+            {canAdmin && <Link href="/admin/usuarios" className="nav-pill">Usuarios y permisos</Link>}
+            {canAdmin && <Link href="/admin/artistas" className="nav-pill">Artistas</Link>}
             <Link href="/panel/playlists" className="nav-pill">Playlists</Link>
             <Link href="/cuenta" className="nav-pill">Mi cuenta</Link>
             {showVpoAi && <Link href="/ai" className="nav-pill">VPO AI</Link>}
@@ -525,6 +532,7 @@ function DashboardInner() {
           </div>
         </motion.div>
 
+        {canAr && (
         <motion.div className="agent-row" variants={fadeUp} custom={3} initial="hidden" animate="show">
           <Link href="/panel/ar" className="card agent-card">
             <div className="agent-avatar">
@@ -552,6 +560,7 @@ function DashboardInner() {
             </div>
           </div>
         </motion.div>
+        )}
 
         <motion.div variants={fadeUp} custom={3.5} initial="hidden" animate="show">
           <RankingListeners />

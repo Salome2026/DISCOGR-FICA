@@ -46,12 +46,15 @@ export const PERMISSIONS = [
   "ver_asignaciones_pm",
   "ver_op",
   "editar_op",
+  "ver_label",
+  "editar_label",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const ROLES = [
   "admin",
+  "label",
   "project_manager",
   "legal",
   "editorial",
@@ -75,14 +78,36 @@ export type AccountType = "empresa" | "artista";
 // Roles available for each landing-page account type. An "artista" role only makes
 // sense behind the Artista card; company roles only behind the Empresa card.
 export const ROLES_BY_ACCOUNT_TYPE: Record<AccountType, Role[]> = {
-  empresa: ["admin", "project_manager", "legal", "editorial", "management", "booking", "tourmanager", "distribucion", "marketing", "ar", "community_manager", "op", "invitado"],
+  empresa: ["admin", "label", "project_manager", "legal", "editorial", "management", "booking", "tourmanager", "distribucion", "marketing", "ar", "community_manager", "op", "invitado"],
   artista: ["artista", "representante"],
 };
 
 const ALL: Permission[] = [...PERMISSIONS];
 
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
+  // "admin" es la cuenta dueña de la plataforma: todo, incluido Usuarios y
+  // permisos. Antes era también el módulo Label (la card "Label" del
+  // ingreso); eso ahora es el rol "label" de abajo, para que gestionar
+  // sellos no implique administrar usuarios ni entrar a los demás módulos.
   admin: ALL,
+  // Módulo Label (Label Management): dashboard, catálogo, acuerdos,
+  // sellos y streamings — las pantallas que cuelgan de /dashboard, con sus
+  // APIs detrás de ver_label/editar_label. Sin administrar_usuarios ni
+  // acceso a los otros módulos (RequireRole solo deja pasar a admin a
+  // todos lados).
+  label: [
+    "ver_label",
+    "editar_label",
+    "editar_acuerdos",
+    "aprobar_releases",
+    "subir_audio",
+    "subir_portada",
+    "ver_estadisticas",
+    "exportar_datos",
+    "eliminar_registros",
+    "ver_playlists",
+    "editar_playlists",
+  ],
   // Rizzvor's A&R pipeline is owned by PM — the same people who create
   // lanzamientos are the ones who'll click "Convertir a lanzamiento" once a
   // proyecto is ready, so it rides on the same role rather than a new one.
@@ -149,6 +174,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
 // Where each role lands right after login.
 export const ROLE_HOME: Record<Role, string> = {
   admin: "/dashboard",
+  label: "/dashboard",
   project_manager: "/pm",
   legal: "/panel/legal",
   editorial: "/panel/publishing",
@@ -169,6 +195,7 @@ export const ROLE_HOME: Record<Role, string> = {
 // (assignment <select>s, etc.) instead of the raw string value.
 export const ROLE_LABELS: Record<Role, string> = {
   admin: "Admin",
+  label: "Label",
   project_manager: "Project Manager",
   legal: "Legal",
   editorial: "Editorial",

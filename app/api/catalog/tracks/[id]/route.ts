@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { hasPermission, type SessionUser } from "@/lib/permissions";
 import { getTrack, updateTrackClassification } from "@/lib/db/catalog";
 import { SELLOS } from "@/lib/sellos";
 import { isActiveStreamingProjectName } from "@/lib/db/streamingProjects";
@@ -9,8 +10,8 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await auth();
-  const roles = (session?.user as { roles?: string[] } | undefined)?.roles ?? [];
-  if (!session?.user?.email || !roles.includes("admin")) {
+  const user = session?.user as unknown as SessionUser | undefined;
+  if (!session?.user?.email || !hasPermission(user, "ver_label")) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   const { id } = await params;
@@ -24,9 +25,9 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await auth();
-  const roles = (session?.user as { roles?: string[] } | undefined)?.roles ?? [];
+  const user = session?.user as unknown as SessionUser | undefined;
   const email = session?.user?.email;
-  if (!email || !roles.includes("admin")) {
+  if (!email || !hasPermission(user, "editar_label")) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 

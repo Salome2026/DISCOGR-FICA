@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
+import { hasPermission } from "@/lib/permissions";
 import { listTracks } from "@/lib/db/catalog";
 
 export async function GET(req: NextRequest) {
   const user = await getSessionUser(req);
-  if (!user?.email || !user.roles?.includes("admin")) {
+  if (!user?.email || !hasPermission(user, "ver_label")) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
-import { canUseVpoAi } from "@/lib/vpoAiAccess";
+import { canUseVpoAi, vpoAiFirstName } from "@/lib/vpoAiAccess";
 import { vpoAiQuestionsDbEnabled } from "@/lib/vpoAiQuestions";
 import {
   streamVpoAiReply,
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
   }
   const history = parseHistory(body?.history);
   const rawName = (user as unknown as { name?: unknown }).name;
-  const userName = typeof rawName === "string" ? rawName.split(" ")[0] || null : null;
+  const userName = vpoAiFirstName(typeof rawName === "string" ? rawName : null);
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({

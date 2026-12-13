@@ -42,12 +42,17 @@ permisos).
 - **Proceso**: manda el texto transcripto (o, si el navegador no pudo
   transcribir, el audio WAV, que Gemini transcribe y responde en la misma
   llamada). La respuesta llega en streaming.
-- **Voz** (solo con la voz de Gemini, `VPO_AI_TTS=on`): lee la respuesta
-  desde la primera oración completa, sin esperar el final, mientras el
-  texto va apareciendo. Tap en el micrófono durante la voz = interrumpir.
-  Con la voz apagada (el default) la respuesta es texto en streaming y el
-  estado "Voz" no se muestra. La lectura con la voz del navegador
-  (SpeechSynthesis) se sacó a pedido de Salomé.
+- **Voz**: lee la respuesta desde la primera oración completa, sin esperar
+  el final, mientras el texto va apareciendo. Tap en el micrófono durante
+  la voz = interrumpir. Por defecto es la voz del propio dispositivo
+  (SpeechSynthesis, gratis): se elige la voz en español más natural que
+  tenga el teléfono (primero es-AR, después latinoamericana, después
+  neutra; y dentro de cada una las "natural/enhanced/premium/Siri/Google"
+  antes que la básica), a ritmo normal. Con `VPO_AI_TTS=on` se usa la voz
+  de Gemini (facturable, apagada hasta el sí de Salomé). El nombre de la
+  persona se escribe y se lee con sus tildes ("Salomé") aunque el registro
+  de la cuenta lo tenga sin tilde (ver `vpoAiFirstName` en
+  `lib/vpoAiAccess.ts`).
 - **Reposo**: esperando. También se puede escribir en vez de hablar.
 - **Tiempo hasta la primera palabra**: debajo de cada respuesta se ve en
   chico cuánto tardó la primera palabra (meta pedida por Salomé: 2 s como
@@ -65,10 +70,13 @@ permisos).
   (ver `VPO_AI_QUESTIONS_DB` más abajo), apagado hasta que Salomé lo
   apruebe porque crea una tabla nueva.
 
-Estados y referencia visual: fondo negro, lockup "VPO AI / INTELLIGENCE
-SYSTEM" (letras del logo oficial + "AI" con la misma tipografía y
-textura), botón de micrófono blanco, estados Reposo / Escucha / Proceso /
-Voz.
+Referencia visual: fondo negro, lockup "VPO AI / INTELLIGENCE SYSTEM"
+(letras del logo oficial + "AI" con la misma tipografía y textura) arriba
+y el mismo lockup como marca de agua detrás de la conversación, botón de
+micrófono blanco. Los estados Reposo / Escucha / Proceso / Voz existen por
+dentro (botón, anillos, ondas y texto de ayuda cambian con cada uno) pero
+la fila con sus nombres se sacó a pedido de Salomé para que la
+conversación ocupe toda la pantalla.
 
 ## Archivos
 

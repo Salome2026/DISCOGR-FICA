@@ -4,11 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { notFound, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import VpoAiLogo from "@/app/components/VpoAiLogo";
-import { canUseVpoAi } from "@/lib/vpoAiAccess";
+import { canUseVpoAi, vpoAiFirstName } from "@/lib/vpoAiAccess";
 import {
   blobToBase64,
+  createBrowserSpeaker,
   createGeminiSpeaker,
   createSentenceChunker,
+  preloadVoices,
   speechRecognitionSupported,
   startLiveTranscriber,
   startMicCapture,
@@ -30,12 +32,15 @@ import {
   type SavedQuestion,
 } from "./questions";
 
-// VPO AI — pantalla de conversación por voz. Cuatro estados, los mismos de
-// la referencia visual: Reposo (esperando), Escucha (micrófono abierto,
-// ondas con el nivel real de la voz y transcripción en vivo), Proceso
-// (pensando/buscando, con la respuesta apareciendo en texto a medida que
-// llega del servidor) y Voz (solo con la voz de Gemini habilitada; la voz
-// del navegador se sacó a pedido de Salomé porque suena rara).
+// VPO AI — pantalla de conversación por voz. Cuatro estados internos:
+// Reposo (esperando), Escucha (micrófono abierto, ondas con el nivel real
+// de la voz y transcripción en vivo), Proceso (pensando/buscando, con la
+// respuesta apareciendo en texto a medida que llega del servidor) y Voz
+// (leyendo la respuesta con la voz del dispositivo, o la de Gemini si está
+// habilitada). La fila con los nombres de los estados se sacó a pedido de
+// Salomé: el estado se ve en el botón, las ondas y el texto de ayuda, y la
+// conversación ocupa toda la pantalla, con el logo VPO AI de marca de agua
+// atrás.
 //
 // Flujo de un turno: tap en el micrófono → getUserMedia + reconocimiento
 // de voz nativo del navegador para el texto en vivo + grabación cruda a
@@ -66,12 +71,7 @@ type Turn = {
 };
 type Capabilities = { configured: boolean; webSearch: boolean; tts: boolean; questionsDb?: boolean };
 
-const PHASES: { key: Phase; label: string }[] = [
-  { key: "idle", label: "Reposo" },
-  { key: "listening", label: "Escucha" },
-  { key: "processing", label: "Proceso" },
-  { key: "speaking", label: "Voz" },
-];
+const PHASE_LABEL: Record<Phase, string> = { idle: "Reposo", listening: "Escucha", processing: "Proceso", speaking: "Voz" };
 
 // Corte por silencio: lo justo para una pausa entre frases sin que se
 // sienta que "no termina de escuchar".
@@ -92,7 +92,12 @@ const STYLES = `
   .vpoai::before { content:""; position:absolute; inset:0; pointer-events:none;
     background: radial-gradient(ellipse 70% 40% at 50% 100%, rgba(63,198,209,.10), transparent 70%),
                 radial-gradient(ellipse 60% 30% at 50% 0%, rgba(255,255,255,.04), transparent 70%); }
-  .vpoai-head { position:relative; display:flex; flex-direction:column; align-items:center; gap:10px; padding: 24px 16px 8px; }
+  .vpoai-head { position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; gap:10px; padding: 24px 16px 8px; }
+  .vpoai-watermark { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; z-index:0;
+    opacity:.085; transform: translateY(-6%); }
+  .vpoai-watermark .vpoai-logo { gap:0; }
+  .vpoai-watermark .vpoai-logo-mark, .vpoai-watermark .vpoai-logo-ai { filter:none; }
+  .vpoai-feed, .vpoai-wave, .vpoai-controls { position:relative; z-index:1; }
   .vpoai-reset { position:absolute; top:-4px; right:14px; background:transparent; border:1px solid rgba(255,255,255,.14);
     color:#a9a9b0; border-radius:999px; padding:6px 12px; font-size:11.5px; cursor:pointer; letter-spacing:.04em; }
   .vpoai-reset:hover { color:#fff; border-color:rgba(255,255,255,.4); }
@@ -135,14 +140,6 @@ const STYLES = `
   .vpoai-source:hover { color:#fff; border-color:rgba(255,255,255,.35); }
   .vpoai-wave { position:relative; width:100%; max-width:720px; margin:0 auto; height:96px; display:block; }
   .vpoai-wave canvas { width:100%; height:100%; display:block; }
-  .vpoai-states { display:flex; justify-content:center; gap:22px; margin-top:2px; }
-  .vpoai-state { display:flex; align-items:center; gap:7px; font-size:11px; letter-spacing:.2em; text-transform:uppercase; color:#55555c; transition: color .25s; }
-  .vpoai-state i { width:6px; height:6px; border-radius:50%; background:#2e2e33; transition: background .25s, box-shadow .25s; }
-  .vpoai-state.on { color:#f5f5f7; }
-  .vpoai-state.on i { background:#fff; box-shadow:0 0 10px rgba(255,255,255,.7); }
-  .vpoai-state.on.listening i { background:#fff; }
-  .vpoai-state.on.speaking i { background:#3fc6d1; box-shadow:0 0 10px rgba(63,198,209,.8); }
-  .vpoai-state.on.processing i { animation: vpoai-blink 1s ease-in-out infinite; }
   .vpoai-controls { display:flex; flex-direction:column; align-items:center; gap:14px; padding: 10px 16px 0; }
   .vpoai-mic-wrap { position:relative; width:112px; height:112px; display:flex; align-items:center; justify-content:center; }
   .vpoai-ring { position:absolute; inset:0; border-radius:50%; border:1.5px solid rgba(255,255,255,.22); opacity:0; pointer-events:none; }
@@ -174,8 +171,6 @@ const STYLES = `
     .vpoai-head { padding: 30px 12px 4px; }
     .vpoai-bubble { font-size:15px; }
     .vpoai-live { font-size:18px; }
-    .vpoai-states { gap:14px; }
-    .vpoai-state { font-size:10px; letter-spacing:.14em; }
     .vpoai-wave { height:84px; }
   }
   @media (prefers-reduced-motion: reduce) { .vpoai-ring, .vpoai-turn { animation:none !important; } }
@@ -218,7 +213,7 @@ export default function VpoAiPage() {
   const roles = sessionUser?.roles ?? [];
   const allowed = canUseVpoAi(sessionUser);
   const authorized = sessionStatus === "authenticated" && !invalid && allowed;
-  const firstName = session?.user?.name?.split(" ")[0] ?? null;
+  const firstName = vpoAiFirstName(session?.user?.name);
   const email = sessionUser?.email?.trim().toLowerCase() ?? null;
 
   const [phase, setPhase] = useState<Phase>("idle");
@@ -273,6 +268,7 @@ export default function VpoAiPage() {
 
   useEffect(() => {
     if (!authorized) return;
+    preloadVoices();
     fetch("/api/ai/chat")
       .then((r) => (r.ok ? r.json() : null))
       .then((d: Capabilities | null) => d && setCaps(d))
@@ -459,12 +455,13 @@ export default function VpoAiPage() {
         },
         onError: (msg: string) => setError(msg),
       };
-      // Voz solo con Gemini habilitado (VPO_AI_TTS); si no, la respuesta es
-      // texto en streaming y nada más: ni voz del navegador ni estado "Voz".
+      // Voz de Gemini si está habilitada (VPO_AI_TTS); si no, la del
+      // dispositivo (Salomé quiere que hable). La voz del dispositivo arranca
+      // con fragmentos más cortos porque no cuesta una llamada por fragmento.
       speakerRef.current?.cancel();
-      const speaker: Speaker | null = ttsOn ? createGeminiSpeaker(speakerOpts) : null;
+      const speaker: Speaker | null = ttsOn ? createGeminiSpeaker(speakerOpts) : createBrowserSpeaker(speakerOpts);
       speakerRef.current = speaker;
-      const chunker = createSentenceChunker({ minChars: 80, onChunk: (c) => speaker?.enqueue(c) });
+      const chunker = createSentenceChunker({ minChars: ttsOn ? 80 : 36, onChunk: (c) => speaker?.enqueue(c) });
 
       const patchTurn = (id: string, patch: Partial<Turn> | ((t: Turn) => Partial<Turn>)) =>
         setTurns((prev) => prev.map((t) => (t.id === id ? { ...t, ...(typeof patch === "function" ? patch(t) : patch) } : t)));
@@ -754,12 +751,18 @@ export default function VpoAiPage() {
     );
   }
 
+  // Marca de agua: grande pero sin pasarse del ancho del teléfono (este
+  // render solo ocurre en el cliente, con la sesión confirmada).
+  const watermarkHeight = typeof window === "undefined" ? 100 : Math.max(64, Math.min(120, Math.floor(window.innerWidth * 0.2)));
   const micLabel =
     phase === "idle" ? "Tocá para hablar" : phase === "listening" ? "Te escucho… tocá para enviar" : phase === "processing" ? "Respondiendo… tocá para cancelar" : "Tocá para interrumpir";
 
   return (
     <div className="vpoai">
       <style>{STYLES}</style>
+      <div className="vpoai-watermark" aria-hidden>
+        <VpoAiLogo height={watermarkHeight} caption={null} />
+      </div>
       <header className="vpoai-head">
         <VpoAiLogo height={56} />
         {turns.length > 0 && (
@@ -833,13 +836,7 @@ export default function VpoAiPage() {
       <div className="vpoai-wave" aria-hidden>
         <canvas ref={canvasRef} />
       </div>
-      <div className="vpoai-states" aria-label={`Estado: ${PHASES.find((p) => p.key === phase)?.label}`}>
-        {PHASES.filter((p) => p.key !== "speaking" || caps?.tts).map((p) => (
-          <div key={p.key} className={`vpoai-state ${p.key}${phase === p.key ? " on" : ""}`}>
-            <i /> {p.label}
-          </div>
-        ))}
-      </div>
+      <span className="sr-only" aria-live="polite">Estado: {PHASE_LABEL[phase]}</span>
 
       <div className="vpoai-controls">
         <div className={`vpoai-mic-wrap ${phase}`}>

@@ -21,6 +21,19 @@
 // los componentes cliente (página, launcher, dashboard, Usuarios y permisos).
 const ALLOWED_EMAILS = new Set(["salome@mawzrecords.com"]);
 
+// Nombre de pila para el saludo, las respuestas y la voz. El registro de
+// la cuenta puede tener el nombre sin tilde ("Salome"); Salomé pidió que se
+// escriba y se pronuncie bien, así que acá se corrige la forma conocida sin
+// tocar la base. Devuelve null si no hay nombre.
+const FIRST_NAME_FIXES: Record<string, string> = { salome: "Salomé" };
+
+export function vpoAiFirstName(name: string | null | undefined): string | null {
+  const first = (name ?? "").trim().split(/\s+/)[0] || "";
+  if (!first) return null;
+  const key = first.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return FIRST_NAME_FIXES[key] ?? first;
+}
+
 export function canUseVpoAi(user: { email?: string | null } | null | undefined): boolean {
   if (!user?.email) return false;
   return ALLOWED_EMAILS.has(user.email.trim().toLowerCase());

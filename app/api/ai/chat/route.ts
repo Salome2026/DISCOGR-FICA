@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
 import { canUseVpoAi } from "@/lib/vpoAiAccess";
+import { vpoAiQuestionsDbEnabled } from "@/lib/vpoAiQuestions";
 import {
   streamVpoAiReply,
   vpoAiConfigured,
@@ -32,6 +33,8 @@ export async function GET(req: NextRequest) {
     configured: vpoAiConfigured(),
     webSearch: vpoAiWebSearchEnabled(),
     tts: vpoAiTtsEnabled(),
+    // Preguntas frecuentes en la base (opcional); si no, van en el navegador.
+    questionsDb: vpoAiQuestionsDbEnabled(),
   });
 }
 

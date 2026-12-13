@@ -16,6 +16,19 @@ import {
   type MicCapture,
   type Speaker,
 } from "./audio";
+import {
+  deleteRemoteQuestion,
+  fetchRemoteQuestions,
+  formatSavedAt,
+  loadQuestions,
+  mergeQuestions,
+  pushRemoteQuestion,
+  recordAnswer,
+  recordQuestion,
+  removeQuestion,
+  saveQuestions,
+  type SavedQuestion,
+} from "./questions";
 
 // VPO AI — pantalla de conversación por voz. Cuatro estados, los mismos de
 // la referencia visual: Reposo (esperando), Escucha (micrófono abierto,
@@ -36,8 +49,22 @@ import {
 
 type Phase = "idle" | "listening" | "processing" | "speaking";
 type Source = { title: string; uri: string };
-type Turn = { id: string; role: "user" | "model"; content: string; sources?: Source[]; queries?: string[]; pending?: boolean };
-type Capabilities = { configured: boolean; webSearch: boolean; tts: boolean };
+// ms: tiempo hasta la primera palabra de esa respuesta (se muestra chico
+// debajo, Salomé pidió dos segundos como máximo y así lo ve ella misma).
+// savedAt: la respuesta salió de una pregunta rápida guardada, sin ir al
+// modelo; question: la pregunta a la que responde (para "Actualizar").
+type Turn = {
+  id: string;
+  role: "user" | "model";
+  content: string;
+  sources?: Source[];
+  queries?: string[];
+  pending?: boolean;
+  ms?: number;
+  savedAt?: string;
+  question?: string;
+};
+type Capabilities = { configured: boolean; webSearch: boolean; tts: boolean; questionsDb?: boolean };
 
 const PHASES: { key: Phase; label: string }[] = [
   { key: "idle", label: "Reposo" },
@@ -49,6 +76,11 @@ const PHASES: { key: Phase; label: string }[] = [
 // Corte por silencio: lo justo para una pausa entre frases sin que se
 // sienta que "no termina de escuchar".
 const SILENCE_MS = 1000;
+// Mientras el reconocimiento siga cambiando el texto provisorio, la persona
+// está hablando aunque el nivel del micrófono baje entre palabras: no se
+// corta hasta que el texto quede quieto este tiempo. Evita mandar la
+// pregunta por la mitad (y que la respuesta a la primera no sirva).
+const TRANSCRIPT_GRACE_MS = 450;
 const MAX_LISTEN_MS = 60_000;
 const SPEECH_LEVEL = 0.012;
 const BARS = 48;
@@ -80,6 +112,23 @@ const STYLES = `
   .vpoai-live { align-self:center; text-align:center; font-size:20px; line-height:1.45; color:#fff; padding:6px 12px; min-height:30px; max-width:640px; }
   .vpoai-live .interim { color:#8e8f95; }
   .vpoai-live.placeholder { color:#6f6f77; font-size:15px; }
+  .vpoai-meta { display:flex; align-items:center; gap:8px; font-size:11px; color:#6f6f77; padding:0 4px; letter-spacing:.02em; }
+  .vpoai-meta button { background:transparent; border:none; color:#9fd9de; font:inherit; cursor:pointer; padding:0; text-decoration:underline; text-underline-offset:2px; }
+  .vpoai-meta button:hover { color:#fff; }
+  .vpoai-quick { display:flex; flex-direction:column; gap:8px; width:100%; max-width:640px; margin:0 auto; }
+  .vpoai-quick-title { font-size:10.5px; letter-spacing:.18em; text-transform:uppercase; color:#6f6f77; text-align:center; }
+  .vpoai-chips { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; }
+  .vpoai-chips.row { flex-wrap:nowrap; justify-content:flex-start; overflow-x:auto; padding:2px 2px 6px; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+  .vpoai-chips.row::-webkit-scrollbar { display:none; }
+  .vpoai-chip { display:inline-flex; align-items:center; gap:6px; max-width:100%; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.14);
+    color:#e8e8ec; border-radius:999px; padding:8px 8px 8px 13px; font-size:13px; line-height:1.3; cursor:pointer; text-align:left; font-family:inherit;
+    transition: border-color .2s, background .2s; -webkit-tap-highlight-color: transparent; flex:0 0 auto; }
+  .vpoai-chips.row .vpoai-chip { max-width:260px; }
+  .vpoai-chip:hover { border-color:rgba(255,255,255,.4); background:rgba(255,255,255,.08); }
+  .vpoai-chip span.q { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .vpoai-chip i { width:5px; height:5px; border-radius:50%; background:#3fc6d1; flex:0 0 auto; box-shadow:0 0 6px rgba(63,198,209,.8); }
+  .vpoai-chip b { width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; color:#8e8f95; font-weight:400; font-size:14px; flex:0 0 auto; }
+  .vpoai-chip b:hover { background:rgba(255,255,255,.12); color:#fff; }
   .vpoai-sources { display:flex; flex-wrap:wrap; gap:6px; padding:0 2px; }
   .vpoai-source { font-size:11px; color:#a9a9b0; text-decoration:none; padding:4px 9px; border-radius:999px; border:1px solid rgba(255,255,255,.12);
     background:rgba(255,255,255,.03); max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -132,6 +181,31 @@ const STYLES = `
   @media (prefers-reduced-motion: reduce) { .vpoai-ring, .vpoai-turn { animation:none !important; } }
 `;
 
+function formatSeconds(ms: number): string {
+  return (ms / 1000).toFixed(1).replace(".", ",");
+}
+
+// Chip de pregunta rápida: el punto celeste indica que ya tiene respuesta
+// guardada (sale al instante); la × la saca de la lista.
+function QuickChip({ q, onAsk, onForget }: { q: SavedQuestion; onAsk: (q: SavedQuestion) => void; onForget: (q: SavedQuestion) => void }) {
+  return (
+    <button type="button" className="vpoai-chip" onClick={() => onAsk(q)} title={q.answer ? "Respuesta guardada: sale al instante" : "Preguntar"}>
+      {q.answer && <i aria-hidden />}
+      <span className="q">{q.text}</span>
+      <b
+        role="button"
+        aria-label={`Quitar "${q.text}" de las preguntas rápidas`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onForget(q);
+        }}
+      >
+        ×
+      </b>
+    </button>
+  );
+}
+
 function newId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 }
@@ -145,6 +219,7 @@ export default function VpoAiPage() {
   const allowed = canUseVpoAi(sessionUser);
   const authorized = sessionStatus === "authenticated" && !invalid && allowed;
   const firstName = session?.user?.name?.split(" ")[0] ?? null;
+  const email = sessionUser?.email?.trim().toLowerCase() ?? null;
 
   const [phase, setPhase] = useState<Phase>("idle");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -154,6 +229,11 @@ export default function VpoAiPage() {
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   const [caps, setCaps] = useState<Capabilities | null>(null);
+  // Preguntas rápidas (ver ./questions.ts): se cargan del navegador apenas
+  // hay sesión y se guardan en cada cambio.
+  const [quick, setQuick] = useState<SavedQuestion[]>([]);
+  const quickRef = useRef<SavedQuestion[]>([]);
+  const quickLoaded = useRef(false);
 
   const phaseRef = useRef<Phase>("idle");
   const captureRef = useRef<MicCapture | null>(null);
@@ -161,6 +241,7 @@ export default function VpoAiPage() {
   const transcriberEnd = useRef<{ promise: Promise<string>; resolve: (t: string) => void } | null>(null);
   const liveFinalRef = useRef("");
   const liveInterimRef = useRef("");
+  const transcriptChangedAt = useRef(0);
   const silenceTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const speakerRef = useRef<Speaker | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -197,6 +278,36 @@ export default function VpoAiPage() {
       .then((d: Capabilities | null) => d && setCaps(d))
       .catch(() => {});
   }, [authorized]);
+
+  useEffect(() => {
+    if (!authorized || !email || quickLoaded.current) return;
+    quickLoaded.current = true;
+    const local = loadQuestions(email);
+    quickRef.current = local;
+    setQuick(local);
+  }, [authorized, email]);
+
+  // Con la base habilitada en el servidor, lo guardado ahí se une a lo del
+  // navegador (otro dispositivo, otro navegador).
+  useEffect(() => {
+    if (!authorized || !email || !caps?.questionsDb) return;
+    fetchRemoteQuestions().then((remote) => {
+      if (!remote) return;
+      const merged = mergeQuestions(quickRef.current, remote);
+      quickRef.current = merged;
+      setQuick(merged);
+    });
+  }, [authorized, email, caps?.questionsDb]);
+
+  const updateQuick = useCallback(
+    (fn: (list: SavedQuestion[]) => SavedQuestion[]) => {
+      const next = fn(quickRef.current);
+      quickRef.current = next;
+      setQuick(next);
+      if (email) saveQuestions(email, next);
+    },
+    [email]
+  );
 
   useEffect(() => {
     feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
@@ -304,6 +415,9 @@ export default function VpoAiPage() {
     silenceTimer.current = null;
   };
 
+  const ttsOn = !!caps?.tts;
+  const questionsDb = !!caps?.questionsDb;
+
   const send = useCallback(
     async (payload: { message?: string; audio?: { mimeType: string; data: string } }) => {
       setError(null);
@@ -318,8 +432,17 @@ export default function VpoAiPage() {
       setTurns((prev) => [
         ...prev,
         { id: userId, role: "user", content: payload.message ?? "Escuchando lo que dijiste…", pending: !payload.message },
-        { id: modelId, role: "model", content: "" },
+        { id: modelId, role: "model", content: "", question: payload.message },
       ]);
+      // La pregunta se guarda como pregunta rápida apenas se manda (si vino
+      // por audio, cuando llegue la transcripción).
+      let askedText = payload.message ?? "";
+      if (askedText) {
+        updateQuick((list) => recordQuestion(list, askedText));
+        if (questionsDb) pushRemoteQuestion(askedText);
+      }
+      const sentAt = performance.now();
+      let firstWordMs: number | null = null;
       setLiveFinal("");
       setLiveInterim("");
       liveFinalRef.current = "";
@@ -339,7 +462,7 @@ export default function VpoAiPage() {
       // Voz solo con Gemini habilitado (VPO_AI_TTS); si no, la respuesta es
       // texto en streaming y nada más: ni voz del navegador ni estado "Voz".
       speakerRef.current?.cancel();
-      const speaker: Speaker | null = caps?.tts ? createGeminiSpeaker(speakerOpts) : null;
+      const speaker: Speaker | null = ttsOn ? createGeminiSpeaker(speakerOpts) : null;
       speakerRef.current = speaker;
       const chunker = createSentenceChunker({ minChars: 80, onChunk: (c) => speaker?.enqueue(c) });
 
@@ -380,10 +503,22 @@ export default function VpoAiPage() {
             if (typeof ev.text === "string") {
               gotText = true;
               const text = ev.text;
-              patchTurn(modelId, (t) => ({ content: t.content + text }));
+              if (firstWordMs === null) {
+                firstWordMs = Math.round(performance.now() - sentAt);
+                const ms = firstWordMs;
+                patchTurn(modelId, (t) => ({ content: t.content + text, ms }));
+              } else {
+                patchTurn(modelId, (t) => ({ content: t.content + text }));
+              }
               chunker.push(text);
             } else if (typeof ev.transcript === "string") {
               patchTurn(userId, { content: ev.transcript || "(no se entendió)", pending: false });
+              if (ev.transcript && !askedText) {
+                askedText = ev.transcript;
+                patchTurn(modelId, { question: askedText });
+                updateQuick((list) => recordQuestion(list, askedText));
+                if (questionsDb) pushRemoteQuestion(askedText);
+              }
             } else if (Array.isArray(ev.sources)) {
               patchTurn(modelId, { sources: ev.sources as Source[] });
             } else if (Array.isArray(ev.queries)) {
@@ -397,6 +532,16 @@ export default function VpoAiPage() {
         if (failed) setError(failed);
         chunker.flush();
         patchTurn(userId, (t) => (t.pending ? { pending: false, content: "(audio)" } : {}));
+        // Respuesta completa: queda guardada con la pregunta para la próxima.
+        if (gotText && askedText) {
+          const finished = turnsRef.current.find((t) => t.id === modelId);
+          const answerText = finished?.content ?? "";
+          if (answerText.trim()) {
+            const answer = { text: answerText, sources: finished?.sources, at: new Date().toISOString() };
+            updateQuick((list) => recordAnswer(list, askedText, answer));
+            if (questionsDb) pushRemoteQuestion(askedText, answer);
+          }
+        }
         if (speaker && gotText) {
           speaker.finish();
         } else {
@@ -413,7 +558,38 @@ export default function VpoAiPage() {
         updatePhase("idle");
       }
     },
-    [caps?.tts, updatePhase]
+    [ttsOn, questionsDb, updatePhase, updateQuick]
+  );
+
+  // Tap en una pregunta rápida: si ya tiene respuesta guardada se muestra
+  // al instante (sin ir al modelo) con la fecha y un "Actualizar" para
+  // pedirla de nuevo; si no, se manda como una pregunta más.
+  const askQuick = useCallback(
+    (q: SavedQuestion) => {
+      if (phaseRef.current === "listening" || phaseRef.current === "processing") return;
+      setError(null);
+      setHint(null);
+      if (q.answer) {
+        setTurns((prev) => [
+          ...prev,
+          { id: newId(), role: "user", content: q.text },
+          { id: newId(), role: "model", content: q.answer!.text, sources: q.answer!.sources, savedAt: q.answer!.at, question: q.text },
+        ]);
+        updateQuick((list) => recordQuestion(list, q.text));
+        if (questionsDb) pushRemoteQuestion(q.text);
+        return;
+      }
+      void send({ message: q.text });
+    },
+    [questionsDb, send, updateQuick]
+  );
+
+  const forgetQuick = useCallback(
+    (q: SavedQuestion) => {
+      updateQuick((list) => removeQuestion(list, q.id));
+      if (questionsDb) deleteRemoteQuestion(q.norm);
+    },
+    [questionsDb, updateQuick]
   );
 
   const finishListening = useCallback(async () => {
@@ -494,6 +670,7 @@ export default function VpoAiPage() {
       transcriberRef.current = startLiveTranscriber({
         lang: "es-AR",
         onUpdate: (f, i) => {
+          if (f !== liveFinalRef.current || i !== liveInterimRef.current) transcriptChangedAt.current = Date.now();
           liveFinalRef.current = f;
           liveInterimRef.current = i;
           setLiveFinal(f);
@@ -507,12 +684,15 @@ export default function VpoAiPage() {
     }
 
     const startedAt = Date.now();
+    transcriptChangedAt.current = 0;
     let lastSpeechAt = 0;
     silenceTimer.current = setInterval(() => {
       const cap = captureRef.current;
       if (!cap) return stopSilenceWatch();
       const now = Date.now();
-      const talking = cap.level() > SPEECH_LEVEL || !!liveInterimRef.current;
+      // Habla si hay nivel en el micrófono o si el texto reconocido cambió
+      // hace poco (el reconocimiento va unos cientos de ms detrás de la voz).
+      const talking = cap.level() > SPEECH_LEVEL || now - transcriptChangedAt.current < TRANSCRIPT_GRACE_MS;
       if (talking) lastSpeechAt = now;
       const spoke = lastSpeechAt > 0 || !!liveFinalRef.current;
       if ((spoke && now - lastSpeechAt > SILENCE_MS) || now - startedAt > MAX_LISTEN_MS) {
@@ -594,12 +774,35 @@ export default function VpoAiPage() {
           <div className="vpoai-welcome">
             <strong>{firstName ? `Hola, ${firstName}.` : "Hola."}</strong> Preguntame lo que necesites de la industria: releases, distribución, splits, contratos, regalías, marketing, lo que sea.
             {caps && !caps.configured && <div style={{ marginTop: 10, color: "#edbab6" }}>Falta configurar GEMINI_API_KEY en el servidor.</div>}
+            {quick.length > 0 && (
+              <div className="vpoai-quick" style={{ marginTop: 22 }}>
+                <div className="vpoai-quick-title">Preguntas rápidas</div>
+                <div className="vpoai-chips">
+                  {quick.slice(0, 12).map((q) => (
+                    <QuickChip key={q.id} q={q} onAsk={askQuick} onForget={forgetQuick} />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
         {turns.map((t) => (
           <div key={t.id} className={`vpoai-turn ${t.role}`}>
             <div className="vpoai-who">{t.role === "user" ? "Vos" : "VPO AI"}</div>
             <div className={`vpoai-bubble${t.pending ? " pending" : ""}`}>{t.content}</div>
+            {t.role === "model" && t.savedAt && (
+              <div className="vpoai-meta">
+                Respuesta guardada · {formatSavedAt(t.savedAt)}
+                {t.question && phase === "idle" && (
+                  <button type="button" onClick={() => void send({ message: t.question! })}>
+                    Actualizar
+                  </button>
+                )}
+              </div>
+            )}
+            {t.role === "model" && !t.savedAt && t.ms != null && t.content && (
+              <div className="vpoai-meta">{formatSeconds(t.ms)} s hasta la primera palabra</div>
+            )}
             {t.sources && t.sources.length > 0 && (
               <div className="vpoai-sources">
                 {t.sources.slice(0, 6).map((s) => (
@@ -662,6 +865,15 @@ export default function VpoAiPage() {
         <div className={`vpoai-hint${error ? " err" : ""}`} role={error ? "alert" : undefined}>
           {error ?? hint ?? micLabel}
         </div>
+        {turns.length > 0 && phase === "idle" && quick.length > 0 && (
+          <div className="vpoai-quick" style={{ maxWidth: 560 }}>
+            <div className="vpoai-chips row" aria-label="Preguntas rápidas">
+              {quick.slice(0, 12).map((q) => (
+                <QuickChip key={q.id} q={q} onAsk={askQuick} onForget={forgetQuick} />
+              ))}
+            </div>
+          </div>
+        )}
         <form className="vpoai-type" onSubmit={onTypedSubmit}>
           <input
             value={typed}

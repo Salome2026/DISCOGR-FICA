@@ -35,8 +35,10 @@ permisos).
 
 - **Escucha**: tap en el micrófono → `getUserMedia`, ondas con el nivel
   real de la voz, transcripción en vivo (reconocimiento de voz del
-  navegador, `es-AR`) y grabación cruda a WAV. Se corta sola tras ~1,6 s de
-  silencio o con otro tap. Tope de 60 s por turno.
+  navegador, `es-AR`) y grabación cruda a WAV. Se corta sola tras ~1 s de
+  silencio o con otro tap; mientras el texto reconocido siga cambiando no
+  se corta (así no se manda la pregunta por la mitad). Tope de 60 s por
+  turno.
 - **Proceso**: manda el texto transcripto (o, si el navegador no pudo
   transcribir, el audio WAV, que Gemini transcribe y responde en la misma
   llamada). La respuesta llega en streaming.
@@ -47,6 +49,21 @@ permisos).
   estado "Voz" no se muestra. La lectura con la voz del navegador
   (SpeechSynthesis) se sacó a pedido de Salomé.
 - **Reposo**: esperando. También se puede escribir en vez de hablar.
+- **Tiempo hasta la primera palabra**: debajo de cada respuesta se ve en
+  chico cuánto tardó la primera palabra (meta pedida por Salomé: 2 s como
+  máximo). En los logs de Vercel queda la misma medición por respuesta:
+  `[vpo-ai] model=… thinking=… ttft=…ms total=…ms`.
+- **Preguntas rápidas**: cada pregunta que se hace queda guardada (con
+  cuántas veces se hizo y la última respuesta) y aparece como chip en la
+  pantalla de inicio y, con conversación abierta, en una fila arriba del
+  campo de texto. Tocar un chip con punto celeste muestra la respuesta
+  guardada al instante (sin ir al modelo), con la fecha y un "Actualizar"
+  para volver a preguntar en vivo; sin punto, la pregunta se manda como una
+  más. La × saca el chip. Se guardan en el navegador (localStorage, por
+  cuenta, hasta 40): en otro teléfono u otro navegador arrancan vacías. Para
+  tenerlas en todos los dispositivos está listo el guardado en la base
+  (ver `VPO_AI_QUESTIONS_DB` más abajo), apagado hasta que Salomé lo
+  apruebe porque crea una tabla nueva.
 
 Estados y referencia visual: fondo negro, lockup "VPO AI / INTELLIGENCE
 SYSTEM" (letras del logo oficial + "AI" con la misma tipografía y
@@ -77,8 +94,11 @@ Variables opcionales (todas en `.env.local.example`):
 | --- | --- | --- |
 | `VPO_AI_WEB_SEARCH` | apagado | `on` activa la búsqueda automática en Google (grounding). |
 | `VPO_AI_TTS` | apagado | `on` usa la voz de Gemini en vez de la del dispositivo. |
-| `VPO_AI_MODEL` | `gemini-flash-latest` | Modelo de conversación. |
-| `VPO_AI_THINKING_LEVEL` | `minimal` | Nivel de razonamiento. `minimal` es el más rápido hasta la primera palabra; si el modelo no lo acepta, baja solo a `low` y después a ninguno. `off` para no pedir ninguno. |
+| `VPO_AI_MODEL` | `gemini-3.6-flash` | Modelo de conversación. No se usa el alias `gemini-flash-latest`: hoy apunta a un Flash que no acepta pensamiento `minimal` y piensa en nivel medio por defecto, y así la primera palabra tardó 16 s en la preview. |
+| `VPO_AI_FALLBACK_MODELS` | `gemini-3.5-flash-lite,gemini-flash-latest` | Modelos de respaldo, en orden. Se pasa al siguiente si el principal no existe (404), si no larga la primera palabra a tiempo o si devuelve una respuesta vacía. |
+| `VPO_AI_FIRST_TOKEN_TIMEOUT_MS` | `4500` | Tiempo máximo sin primera palabra antes de cortar y probar el siguiente modelo (solo si hay siguiente). |
+| `VPO_AI_THINKING_LEVEL` | (según modelo) | Nivel de razonamiento forzado. Sin configurar se pide lo más bajo que acepte el modelo: `minimal` en Gemini 3.x Flash/Flash-Lite, `low` en 3.7+/Gemini 4 (que rechazan `minimal`), `thinkingBudget: 0` en 2.x. Lo que un modelo rechaza con 400 se recuerda en memoria. `off` para no pedir ninguno. |
+| `VPO_AI_QUESTIONS_DB` | apagado | `1` guarda las preguntas rápidas también en la base (`/api/ai/questions`, tabla `vpo_ai_questions` por email) para tenerlas en todos los dispositivos. **Prenderlo crea la tabla al primer uso en la base a la que apunte esa preview/producción**: no prender sin el sí de Salomé. |
 | `VPO_AI_TTS_MODEL` | `gemini-2.5-flash-preview-tts` | Modelo de voz. |
 | `VPO_AI_TTS_VOICE` | `Kore` | Voz prebuilt de Gemini. |
 
@@ -123,6 +143,10 @@ llamada a Gemini Flash que ya hace la plataforma.
   enviar (la hace Gemini con el audio).
 - La conversación vive en la pantalla (no se guarda en base de datos): al
   recargar o tocar "Nueva" arranca de cero. Se mandan los últimos 12
-  turnos como contexto.
+  turnos como contexto. Las preguntas rápidas sí persisten (en el
+  navegador; en la base solo con `VPO_AI_QUESTIONS_DB`).
+- Una respuesta guardada es la última que dio el modelo para esa
+  pregunta: si el dato cambió (cifras, fechas, noticias), hay que tocar
+  "Actualizar".
 - Necesita HTTPS para el micrófono (Vercel lo tiene; en local, `localhost`
   alcanza).

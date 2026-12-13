@@ -102,9 +102,9 @@ Variables opcionales (todas en `.env.local.example`):
 | --- | --- | --- |
 | `VPO_AI_WEB_SEARCH` | apagado | `on` activa la búsqueda automática en Google (grounding). |
 | `VPO_AI_TTS` | apagado | `on` usa la voz de Gemini en vez de la del dispositivo. |
-| `VPO_AI_MODEL` | `gemini-3.6-flash` | Modelo de conversación. No se usa el alias `gemini-flash-latest`: hoy apunta a un Flash que no acepta pensamiento `minimal` y piensa en nivel medio por defecto, y así la primera palabra tardó 16 s en la preview. |
-| `VPO_AI_FALLBACK_MODELS` | `gemini-3.5-flash-lite,gemini-flash-latest` | Modelos de respaldo, en orden. Se pasa al siguiente si el principal no existe (404), si no larga la primera palabra a tiempo o si devuelve una respuesta vacía. |
-| `VPO_AI_FIRST_TOKEN_TIMEOUT_MS` | `4500` | Tiempo máximo sin primera palabra antes de cortar y probar el siguiente modelo (solo si hay siguiente). |
+| `VPO_AI_MODEL` | `gemini-3.5-flash-lite` | Modelo de conversación. Medido en la preview: el alias `gemini-flash-latest` tardó 16 s hasta la primera palabra (no acepta pensamiento `minimal` y piensa en nivel medio), `gemini-3.6-flash` en `minimal` no largó nada en 4,5 s y `gemini-3.5-flash-lite` respondió a los 0,7 s. Para volver al Flash completo (más calidad, más lento) basta con poner `gemini-3.6-flash` acá. |
+| `VPO_AI_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-flash-latest` | Modelos de respaldo, en orden. Se pasa al siguiente si el principal no existe (404), si no larga la primera palabra a tiempo o si devuelve una respuesta vacía. |
+| `VPO_AI_FIRST_TOKEN_TIMEOUT_MS` | `3000` | Tiempo máximo sin primera palabra antes de cortar y probar el siguiente modelo (solo si hay siguiente). |
 | `VPO_AI_THINKING_LEVEL` | (según modelo) | Nivel de razonamiento forzado. Sin configurar se pide lo más bajo que acepte el modelo: `minimal` en Gemini 3.x Flash/Flash-Lite, `low` en 3.7+/Gemini 4 (que rechazan `minimal`), `thinkingBudget: 0` en 2.x. Lo que un modelo rechaza con 400 se recuerda en memoria. `off` para no pedir ninguno. |
 | `VPO_AI_QUESTIONS_DB` | apagado | `1` guarda las preguntas rápidas también en la base (`/api/ai/questions`, tabla `vpo_ai_questions` por email) para tenerlas en todos los dispositivos. **Prenderlo crea la tabla al primer uso en la base a la que apunte esa preview/producción**: no prender sin el sí de Salomé. |
 | `VPO_AI_TTS_MODEL` | `gemini-2.5-flash-preview-tts` | Modelo de voz. |

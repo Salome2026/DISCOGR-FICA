@@ -22,20 +22,23 @@ const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
 // Modelo fijo, no el alias "gemini-flash-latest": el alias hoy apunta a un
 // Flash que no acepta pensamiento "minimal" y piensa en nivel medio por
 // defecto, y así la primera palabra tardaba más de quince segundos en la
-// preview (log [vpo-ai] ttft=16327ms). Gemini 3.6 Flash acepta "minimal"
-// (pensamiento casi apagado, la menor latencia de un Flash completo) y
-// entra en la capa gratuita. Si el nombre dejara de existir (404) se pasa
-// solo al siguiente de VPO_AI_FALLBACK_MODELS, y lo mismo si el modelo
-// principal no larga la primera palabra a tiempo o devuelve vacío.
-const MODEL = (process.env.VPO_AI_MODEL || "gemini-3.6-flash").trim();
-const FALLBACK_MODELS = (process.env.VPO_AI_FALLBACK_MODELS ?? "gemini-3.5-flash-lite,gemini-flash-latest")
+// preview (log [vpo-ai] ttft=16327ms). Medido después en la misma preview:
+// gemini-3.6-flash en "minimal" tampoco largó la primera palabra en 4,5 s,
+// y gemini-3.5-flash-lite respondió a los 0,7 s. Salomé pidió dos segundos
+// como máximo, así que el principal es Flash-Lite (capa gratuita, el más
+// rápido de Google) y el Flash completo queda de respaldo. Si el nombre
+// dejara de existir (404) se pasa solo al siguiente de
+// VPO_AI_FALLBACK_MODELS, y lo mismo si el modelo principal no larga la
+// primera palabra a tiempo o devuelve vacío.
+const MODEL = (process.env.VPO_AI_MODEL || "gemini-3.5-flash-lite").trim();
+const FALLBACK_MODELS = (process.env.VPO_AI_FALLBACK_MODELS ?? "gemini-3.6-flash,gemini-flash-latest")
   .split(",")
   .map((m) => m.trim())
   .filter((m) => m && m !== MODEL);
 // Si en este tiempo no llegó la primera palabra, se corta y se reintenta
 // con el siguiente modelo: Salomé pidió respuesta en dos segundos, así que
 // un modelo "colgado" pensando no puede comerse la conversación.
-const FIRST_TOKEN_TIMEOUT_MS = Math.max(1500, Number(process.env.VPO_AI_FIRST_TOKEN_TIMEOUT_MS) || 4500);
+const FIRST_TOKEN_TIMEOUT_MS = Math.max(1500, Number(process.env.VPO_AI_FIRST_TOKEN_TIMEOUT_MS) || 3000);
 const TTS_MODEL = process.env.VPO_AI_TTS_MODEL || "gemini-2.5-flash-preview-tts";
 const TTS_VOICE = process.env.VPO_AI_TTS_VOICE || "Kore";
 

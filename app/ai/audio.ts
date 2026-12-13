@@ -257,6 +257,7 @@ export function preloadVoices(): void {
 // la básica, que es la que suena robótica.
 const VOICE_REGIONS = ["es-ar", "es-uy", "es-419", "es-us", "es-mx", "es-cl", "es-co", "es-es", "es"];
 const VOICE_QUALITY = /natural|enhanced|premium|neural|siri|google|microsoft|wavenet|studio/i;
+const SPEECH_RATE = 1.25;
 
 export function pickSpanishVoice(): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
@@ -307,7 +308,10 @@ export function createBrowserSpeaker(opts: { onStart: () => void; onIdle: () => 
     } else {
       u.lang = "es-AR";
     }
-    u.rate = 1;
+    // A Salomé la voz a velocidad 1 le resultó muy lenta: ritmo ágil, como
+    // alguien que habla con soltura (en iOS la escala también es más lenta
+    // que en Android a igual valor).
+    u.rate = SPEECH_RATE;
     u.pitch = 1;
     u.onend = () => {
       speaking = false;

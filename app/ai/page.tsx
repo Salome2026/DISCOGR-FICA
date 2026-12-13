@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState , useSyncExternalStore } from "react";
 import { notFound, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import VpoAiLogo from "@/app/components/VpoAiLogo";
@@ -68,7 +68,10 @@ type Turn = {
   ms?: number;
   savedAt?: string;
   question?: string;
+  // Archivo que VPO AI entregó con esta respuesta (PDF o planilla), en base64.
+  file?: AiFile;
 };
+type AiFile = { kind: "pdf" | "xlsx"; title: string; filename: string; mimeType: string; data: string };
 type Capabilities = { configured: boolean; webSearch: boolean; tts: boolean; questionsDb?: boolean };
 
 const PHASE_LABEL: Record<Phase, string> = { idle: "Reposo", listening: "Escucha", processing: "Proceso", speaking: "Voz" };
@@ -98,9 +101,25 @@ const STYLES = `
   .vpoai-watermark .vpoai-logo { gap:0; }
   .vpoai-watermark .vpoai-logo-mark, .vpoai-watermark .vpoai-logo-ai { filter:none; }
   .vpoai-feed, .vpoai-wave, .vpoai-controls { position:relative; z-index:1; }
-  .vpoai-reset { position:absolute; top:-4px; right:14px; background:transparent; border:1px solid rgba(255,255,255,.14);
+  .vpoai-reset { position:absolute; top:-4px; right:112px; background:transparent; border:1px solid rgba(255,255,255,.14);
     color:#a9a9b0; border-radius:999px; padding:6px 12px; font-size:11.5px; cursor:pointer; letter-spacing:.04em; }
   .vpoai-reset:hover { color:#fff; border-color:rgba(255,255,255,.4); }
+  .vpoai-voice { position:absolute; top:-6px; right:14px; display:inline-flex; align-items:center; gap:7px; background:transparent;
+    border:1px solid rgba(255,255,255,.14); color:#a9a9b0; border-radius:999px; padding:6px 11px 6px 9px; font-size:11.5px; cursor:pointer;
+    letter-spacing:.04em; -webkit-tap-highlight-color: transparent; }
+  .vpoai-voice svg { width:15px; height:15px; }
+  .vpoai-voice.off { color:#edbab6; border-color:rgba(237,186,182,.35); }
+  .vpoai-voice:hover { color:#fff; border-color:rgba(255,255,255,.4); }
+  .vpoai-file { display:flex; align-items:center; gap:12px; margin-top:2px; padding:11px 13px; border-radius:14px; max-width:100%;
+    background:rgba(63,198,209,.08); border:1px solid rgba(63,198,209,.3); }
+  .vpoai-file-icon { width:36px; height:44px; border-radius:6px; background:#15161a; border:1px solid rgba(255,255,255,.14); display:flex;
+    align-items:center; justify-content:center; font-size:10px; font-weight:700; letter-spacing:.08em; color:#3fc6d1; flex:0 0 auto; }
+  .vpoai-file-body { min-width:0; flex:1; }
+  .vpoai-file-title { font-size:14px; color:#fff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .vpoai-file-actions { display:flex; gap:8px; margin-top:6px; flex-wrap:wrap; }
+  .vpoai-file-actions button { background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.16); color:#fff; border-radius:999px;
+    padding:6px 12px; font-size:12.5px; font-weight:600; cursor:pointer; font-family:inherit; }
+  .vpoai-file-actions button:hover { background:rgba(255,255,255,.18); }
   .vpoai-feed { position:relative; flex:1; min-height:0; overflow-y:auto; padding: 8px 18px 12px; display:flex; flex-direction:column; gap:14px;
     max-width:760px; width:100%; margin:0 auto; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
   .vpoai-welcome { margin:auto; text-align:center; color:#8e8f95; font-size:14.5px; line-height:1.6; max-width:420px; padding:0 12px; }
@@ -201,6 +220,88 @@ function QuickChip({ q, onAsk, onForget }: { q: SavedQuestion; onAsk: (q: SavedQ
   );
 }
 
+const VOICE_KEY = "vpoai:voice";
+const VOICE_EVENT = "vpoai:voice-change";
+function readVoice(): boolean {
+  try {
+    return window.localStorage.getItem(VOICE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+function writeVoice(on: boolean) {
+  try {
+    window.localStorage.setItem(VOICE_KEY, on ? "on" : "off");
+  } catch {}
+  window.dispatchEvent(new Event(VOICE_EVENT));
+}
+function subscribeVoice(cb: () => void) {
+  window.addEventListener(VOICE_EVENT, cb);
+  window.addEventListener("storage", cb);
+  return () => {
+    window.removeEventListener(VOICE_EVENT, cb);
+    window.removeEventListener("storage", cb);
+  };
+}
+
+function base64ToBlob(data: string, mimeType: string): Blob {
+  const bin = atob(data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mimeType });
+}
+
+// Tarjeta del archivo entregado: abrir/descargar, y "Enviar" con la hoja de
+// compartir del teléfono (WhatsApp, mail, AirDrop) donde el navegador lo
+// permite.
+function FileCard({ file }: { file: AiFile }) {
+  // La tarjeta solo aparece en el cliente, después de una respuesta: se puede
+  // consultar la hoja de compartir al montar.
+  const [canShare] = useState(() => {
+    try {
+      const f = new File([base64ToBlob(file.data, file.mimeType)], file.filename, { type: file.mimeType });
+      return !!navigator.share && !!navigator.canShare?.({ files: [f] });
+    } catch {
+      return false;
+    }
+  });
+  const download = () => {
+    const url = URL.createObjectURL(base64ToBlob(file.data, file.mimeType));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.filename;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  const share = async () => {
+    try {
+      const f = new File([base64ToBlob(file.data, file.mimeType)], file.filename, { type: file.mimeType });
+      await navigator.share({ files: [f], title: file.title });
+    } catch {
+      // Cancelado o no soportado: queda la descarga.
+    }
+  };
+  return (
+    <div className="vpoai-file">
+      <div className="vpoai-file-icon">{file.kind === "pdf" ? "PDF" : "XLSX"}</div>
+      <div className="vpoai-file-body">
+        <div className="vpoai-file-title" title={file.title}>{file.title}</div>
+        <div className="vpoai-file-actions">
+          <button type="button" onClick={download}>{file.kind === "pdf" ? "Abrir PDF" : "Descargar planilla"}</button>
+          {canShare && (
+            <button type="button" onClick={() => void share()}>
+              Enviar
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function newId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 }
@@ -227,6 +328,10 @@ export default function VpoAiPage() {
   // Preguntas rápidas (ver ./questions.ts): se cargan del navegador apenas
   // hay sesión y se guardan en cada cambio.
   const [quick, setQuick] = useState<SavedQuestion[]>([]);
+  // Voz encendida/apagada (botón arriba a la izquierda): apagada = solo
+  // texto. Se recuerda en el navegador (store externo para que el servidor
+  // renderice "encendida" sin desajustes de hidratación).
+  const voiceOn = useSyncExternalStore(subscribeVoice, readVoice, () => true);
   const quickRef = useRef<SavedQuestion[]>([]);
   const quickLoaded = useRef(false);
 
@@ -274,6 +379,17 @@ export default function VpoAiPage() {
       .then((d: Capabilities | null) => d && setCaps(d))
       .catch(() => {});
   }, [authorized]);
+
+  const toggleVoice = useCallback(() => {
+    const next = !readVoice();
+    writeVoice(next);
+    if (!next && speakerRef.current) {
+      // "Que se calle": corta la lectura en el acto y queda el texto.
+      speakerRef.current.cancel();
+      speakerRef.current = null;
+      if (phaseRef.current === "speaking") updatePhase("idle");
+    }
+  }, [updatePhase]);
 
   useEffect(() => {
     if (!authorized || !email || quickLoaded.current) return;
@@ -459,7 +575,7 @@ export default function VpoAiPage() {
       // dispositivo (Salomé quiere que hable). La voz del dispositivo arranca
       // con fragmentos más cortos porque no cuesta una llamada por fragmento.
       speakerRef.current?.cancel();
-      const speaker: Speaker | null = ttsOn ? createGeminiSpeaker(speakerOpts) : createBrowserSpeaker(speakerOpts);
+      const speaker: Speaker | null = !readVoice() ? null : ttsOn ? createGeminiSpeaker(speakerOpts) : createBrowserSpeaker(speakerOpts);
       speakerRef.current = speaker;
       const chunker = createSentenceChunker({ minChars: ttsOn ? 80 : 36, onChunk: (c) => speaker?.enqueue(c) });
 
@@ -520,6 +636,9 @@ export default function VpoAiPage() {
               patchTurn(modelId, { sources: ev.sources as Source[] });
             } else if (Array.isArray(ev.queries)) {
               patchTurn(modelId, { queries: ev.queries as string[] });
+            } else if (ev.file && typeof ev.file === "object") {
+              gotText = true;
+              patchTurn(modelId, { file: ev.file as AiFile });
             } else if (typeof ev.error === "string") {
               failed = ev.error;
             }
@@ -765,6 +884,18 @@ export default function VpoAiPage() {
       </div>
       <header className="vpoai-head">
         <VpoAiLogo height={56} />
+        <button type="button" className={`vpoai-voice${voiceOn ? "" : " off"}`} onClick={toggleVoice} aria-pressed={!voiceOn} title={voiceOn ? "Silenciar la voz" : "Activar la voz"}>
+          {voiceOn ? (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" />
+            </svg>
+          )}
+          {voiceOn ? "Voz" : "Silencio"}
+        </button>
         {turns.length > 0 && (
           <button type="button" className="vpoai-reset" onClick={reset}>
             Nueva
@@ -793,6 +924,7 @@ export default function VpoAiPage() {
           <div key={t.id} className={`vpoai-turn ${t.role}`}>
             <div className="vpoai-who">{t.role === "user" ? "Vos" : "VPO AI"}</div>
             <div className={`vpoai-bubble${t.pending ? " pending" : ""}`}>{t.content}</div>
+            {t.file && <FileCard file={t.file} />}
             {t.role === "model" && t.savedAt && (
               <div className="vpoai-meta">
                 Respuesta guardada · {formatSavedAt(t.savedAt)}

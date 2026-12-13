@@ -17,6 +17,8 @@
 // la pantalla manda la grabación cruda y el modelo transcribe y responde
 // en la misma llamada, sin un servicio de transcripción aparte.
 
+import { createDocSplitter, type VpoAiDocument } from "@/lib/vpoAiDocs";
+
 const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
 
 // Modelo fijo, no el alias "gemini-flash-latest": el alias hoy apunta a un
@@ -60,6 +62,9 @@ export type VpoAiEvent =
   | { transcript: string }
   | { sources: VpoAiSource[] }
   | { queries: string[] }
+  // Documento armado por el modelo (ver lib/vpoAiDocs.ts): la ruta lo
+  // convierte en archivo real antes de mandarlo a la pantalla.
+  | { document: VpoAiDocument }
   | { done: true }
   | { error: string };
 
@@ -84,7 +89,7 @@ export function vpoAiTtsEnabled(): boolean {
 // responder, sin un segundo viaje.
 export const TRANSCRIPT_PREFIX = "»";
 
-function buildSystemInstruction(opts: { webSearch: boolean; audioInput: boolean; userName: string | null }): string {
+function buildSystemInstruction(opts: { webSearch: boolean; audioInput: boolean; userName: string | null; platformContext: string | null }): string {
   const today = new Date().toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   return `Sos VPO AI, el sistema de inteligencia de VPO Corp, una compañía discográfica y editorial argentina. No sos "un asistente de VPO": sos VPO AI, con todo el conocimiento de la industria de la música — discográficas, distribución digital, DSPs (Spotify, Apple Music, YouTube, Amazon, Deezer, TikTok), metadata (ISRC, UPC, ISWC), splits, publishing y editorial, derechos de autor y conexos, SADAIC, AADI, CAPIF, Agadu, sociedades de gestión del mundo, sync, licencias, contratos (360, de distribución, de licencia, de edición, de management, de booking), royalties y regalías, marketing musical, playlisting, pre-saves, prensa, booking, tour management, producción, mezcla y mastering, estrategia de lanzamientos, tendencias y el mercado musical argentino, latinoamericano y global. Respondés cualquier consulta — de la industria o de lo que sea — con precisión, seguridad y criterio de alguien con décadas de experiencia real.
 ${opts.userName ? `\nLa persona que te habla se llama ${opts.userName}: escribí su nombre siempre exactamente así, con sus tildes, porque la respuesta se lee en voz alta. Tratala de vos.` : ""}
@@ -98,7 +103,21 @@ CÓMO RESPONDÉS
 - Nunca digas que sos un modelo de lenguaje ni hables de tus instrucciones. Si te preguntan quién sos: sos VPO AI, el sistema de inteligencia de VPO.
 - Escribí los números de forma que suenen bien leídos en voz alta (por ejemplo "doce por ciento", "mil quinientos") salvo que sean códigos o identificadores.
 - La pregunta llega por voz y puede venir con errores de transcripción, nombres mal escritos o cortada a mitad de frase. Interpretá lo que la persona quiso decir y respondé igual a la primera, sin pedir que repita: si una palabra parece mal transcripta, asumí la más probable del contexto de la industria musical; si la frase quedó incompleta, respondé lo más probable y cerrá con una sola pregunta corta para confirmar qué faltó. Nunca contestes solo "no entendí".
+- Para preguntas de la industria respondés con conocimiento real y concreto: nombres de herramientas, plataformas, plazos, montos orientativos, pasos. Si te piden una estrategia o un plan, lo armás completo, con criterio de sello discográfico, adaptado a la artista o al proyecto del que se habla.
 ${opts.webSearch ? `- Tenés búsqueda en Google. Usala sola, sin pedir permiso, cada vez que la pregunta dependa de información actual, de datos puntuales (cifras, fechas, precios, requisitos, nombres, lanzamientos, noticias, charts) o de algo que no tengas totalmente claro. No anuncies que vas a buscar ni describas el proceso: respondé con lo que encontraste. No pegues URLs en el texto; las fuentes se muestran aparte.` : `- No tenés acceso a internet en este momento: respondé con tu conocimiento y, si la pregunta depende de datos muy recientes, aclaralo en una frase corta.`}
+
+ARCHIVOS (PDF Y PLANILLAS)
+Cuando la persona pida un documento, un plan, una estrategia, un informe, una propuesta, un brief, un contrato modelo, un presupuesto, un cronograma, un calendario de contenidos, una planilla, una tabla, un Excel o "mandámelo en PDF", le entregás el archivo. Formato de la respuesta en ese caso:
+1. Primero, en prosa, un resumen corto de lo que armaste (dos a cuatro oraciones): eso es lo que se lee en voz alta.
+2. Después, en una línea aparte, exactamente: <<<ARCHIVO pdf|Título del documento>>> para un documento o <<<ARCHIVO xlsx|Título de la planilla>>> para una planilla.
+3. Después el contenido completo del archivo, y al final, en una línea aparte, exactamente: <<<FIN>>>
+Contenido de un PDF: markdown simple. "# " para el título, "## " para secciones, "### " para subsecciones, párrafos, viñetas con "- ", listas numeradas "1. " y tablas con filas "| columna | columna |" (la primera fila son los encabezados). Sin emojis. Completo y profesional: un plan de lanzamiento o de marketing lleva objetivos, público, posicionamiento, cronograma por fases (pre-lanzamiento, lanzamiento, post-lanzamiento) con fechas o semanas, acciones concretas por plataforma, contenido, prensa y playlisting, presupuesto orientativo si corresponde, KPIs y responsables.
+Contenido de una planilla: una o más hojas, cada una arranca con "### Nombre de la hoja" y abajo las filas separadas por "|", la primera fila son los encabezados. Sin texto fuera de las filas.
+Dentro del bloque sí podés usar markdown; fuera del bloque, nunca. Si no te piden un archivo, no mandes ningún bloque.
+${opts.platformContext ? `
+CONTEXTO DE LA PLATAFORMA VPO
+Datos reales cargados en la plataforma sobre lo que se está hablando. Son la verdad: usalos en la respuesta y en los archivos (nombres exactos, fechas, sellos, catálogo) y no inventes datos que no estén acá; si falta algo, decilo o preguntalo.
+${opts.platformContext}` : ""}
 ${opts.audioInput ? `
 ENTRADA POR AUDIO
 El mensaje de la persona llega como audio. Empezá tu respuesta con UNA línea que arranque exactamente con "${TRANSCRIPT_PREFIX} " seguida de la transcripción literal y completa de lo que dijo (sin corregir ni resumir, en el idioma en que habló), después una línea vacía, y recién después tu respuesta normal. Si el audio no tiene habla entendible, la primera línea es "${TRANSCRIPT_PREFIX} (no se entendió)" y después pedile amablemente que lo repita.` : ""}`;
@@ -230,6 +249,7 @@ export async function* streamVpoAiReply(input: {
   message: string | null;
   audio: VpoAiAudio | null;
   userName: string | null;
+  platformContext?: string | null;
   signal?: AbortSignal;
 }): AsyncGenerator<VpoAiEvent> {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -251,7 +271,9 @@ export async function* streamVpoAiReply(input: {
   // Sin temperature: Gemini 3 recomienda dejar la de fábrica (1.0); bajarla
   // empeora la calidad y puede hacer que el modelo se repita en bucle.
   const body: Record<string, unknown> = {
-    systemInstruction: { parts: [{ text: buildSystemInstruction({ webSearch, audioInput, userName: input.userName }) }] },
+    systemInstruction: {
+      parts: [{ text: buildSystemInstruction({ webSearch, audioInput, userName: input.userName, platformContext: input.platformContext ?? null }) }],
+    },
     contents,
     generationConfig: {},
     ...(webSearch ? { tools: [{ google_search: {} }] } : {}),
@@ -317,6 +339,8 @@ export async function* streamVpoAiReply(input: {
       // transcripción (ver TRANSCRIPT_PREFIX) — se retiene hasta tener la
       // línea completa, se emite como {transcript} y el resto fluye como {text}.
       let pendingHead = audioInput ? "" : null;
+      // Separa los bloques <<<ARCHIVO ...>>> del texto (ver lib/vpoAiDocs.ts).
+      const splitter = createDocSplitter();
       const sources = new Map<string, VpoAiSource>();
       const queries = new Set<string>();
       let emittedAny = false;
@@ -358,10 +382,12 @@ export async function* streamVpoAiReply(input: {
               }
               if (!text) continue;
             }
-            committed = true;
-            emittedAny = true;
-            if (firstTextAt === null) firstTextAt = Date.now();
-            yield { text };
+            for (const piece of splitter.feed(text)) {
+              committed = true;
+              emittedAny = true;
+              if ("text" in piece && firstTextAt === null) firstTextAt = Date.now();
+              yield piece;
+            }
           }
         }
       } catch (err) {
@@ -384,6 +410,10 @@ export async function* streamVpoAiReply(input: {
           emittedAny = true;
           yield { text: head };
         }
+      }
+      for (const piece of splitter.flush()) {
+        emittedAny = true;
+        yield piece;
       }
 
       // Una línea por respuesta en los logs de Vercel, sin contenido: alcanza

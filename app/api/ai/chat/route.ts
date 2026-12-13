@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/session";
 import { canUseVpoAi, vpoAiFirstName } from "@/lib/vpoAiAccess";
 import { vpoAiQuestionsDbEnabled } from "@/lib/vpoAiQuestions";
+import { buildPlatformContext } from "@/lib/vpoAiContext";
+import { renderVpoAiFile } from "@/lib/vpoAiFiles";
 import {
   streamVpoAiReply,
   vpoAiConfigured,
@@ -95,12 +97,30 @@ export async function POST(req: NextRequest) {
   const rawName = (user as unknown as { name?: unknown }).name;
   const userName = vpoAiFirstName(typeof rawName === "string" ? rawName : null);
 
+  // Datos reales de la plataforma si se habla de una artista cargada (la
+  // pregunta actual y los últimos turnos, para que "y para ella..." siga
+  // teniendo contexto). Con tope de tiempo: nunca demora la respuesta.
+  const platformContext = await buildPlatformContext([message, ...history.slice(-4).map((h) => h.content)]).catch(() => null);
+
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (ev: VpoAiEvent) => controller.enqueue(encoder.encode(JSON.stringify(ev) + "\n"));
+      const send = (ev: VpoAiEvent | { file: Awaited<ReturnType<typeof renderVpoAiFile>> }) =>
+        controller.enqueue(encoder.encode(JSON.stringify(ev) + "\n"));
       try {
-        for await (const ev of streamVpoAiReply({ history, message: message || null, audio, userName, signal: req.signal })) {
+        for await (const ev of streamVpoAiReply({ history, message: message || null, audio, userName, platformContext, signal: req.signal })) {
+          if ("document" in ev) {
+            // El bloque del modelo se convierte acá en el archivo real
+            // (PDF o XLSX) y viaja en base64 dentro del mismo stream.
+            try {
+              send({ file: await renderVpoAiFile(ev.document, userName) });
+            } catch (err) {
+              console.error("[vpo-ai] no se pudo generar el archivo:", err);
+              send({ error: "No pude generar el archivo; te dejo el contenido como texto." });
+              send({ text: "\n\n" + ev.document.body });
+            }
+            continue;
+          }
           send(ev);
         }
       } catch (err) {

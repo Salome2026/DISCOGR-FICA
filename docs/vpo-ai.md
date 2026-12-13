@@ -53,6 +53,32 @@ permisos).
   persona se escribe y se lee con sus tildes ("Salomé") aunque el registro
   de la cuenta lo tenga sin tilde (ver `vpoAiFirstName` en
   `lib/vpoAiAccess.ts`).
+- **Silencio**: el botón "Voz / Silencio" arriba a la derecha apaga la
+  voz: VPO AI deja de leer en el acto (aunque esté a mitad de una frase) y
+  las respuestas siguientes quedan solo en texto. Se recuerda en el
+  navegador hasta volver a tocarlo.
+- **PDF y planillas**: si se le pide un plan, una estrategia, un informe
+  "en PDF" (o cualquier cosa que convenga entregar como documento), VPO AI
+  contesta con un resumen corto y, en la misma respuesta, una tarjeta con
+  el archivo: "Abrir PDF" lo descarga y "Enviar" abre la hoja de compartir
+  del teléfono (WhatsApp, mail, AirDrop) donde el navegador lo permite. Si
+  se le pide una planilla, entrega un `.xlsx` (varias hojas si hace falta,
+  encabezado fijo, se abre en Excel, Numbers y Google Sheets). El modelo
+  marca el archivo con un bloque `<<<ARCHIVO pdf|Título>>> … <<<FIN>>>`
+  (o `xlsx`); el servidor lo recorta del texto, lo arma con
+  `@react-pdf/renderer` (`lib/pdf/VpoAiDoc.tsx`) o con el escritor XLSX
+  propio (`lib/vpoAiDocs.ts`, sin dependencias nuevas) y lo manda como
+  evento `{file}` en base64. El archivo vive en la pantalla hasta que se
+  toca "Nueva" o se recarga: hay que descargarlo o enviarlo.
+- **Contexto de la plataforma**: si en la pregunta (o en los últimos
+  turnos) aparece el nombre de un artista del padrón de VPO, el servidor le
+  pasa al modelo su ficha (sello, género, estado, redes, notas), su
+  catálogo publicado (`getArtistCatalogHistory`) y sus lanzamientos del
+  módulo PM (`listReleasesForArtist`), con la instrucción de usar esos
+  datos como verdad y no inventar cifras. Así "estrategia de lanzamiento
+  para Jacinta" sale con su catálogo real y no con uno imaginado. Todo con
+  tope de 1,2 s: si la base tarda, se responde sin contexto antes que
+  tarde. Ver `lib/vpoAiContext.ts`.
 - **Reposo**: esperando. También se puede escribir en vez de hablar.
 - **Tiempo hasta la primera palabra**: debajo de cada respuesta se ve en
   chico cuánto tardó la primera palabra (meta pedida por Salomé: 2 s como
@@ -88,7 +114,11 @@ conversación ocupe toda la pantalla.
 | `app/components/VpoAiLogo.tsx` | Lockup "VPO AI". |
 | `app/components/VpoAiLauncher.tsx` | Botón flotante de acceso, montado desde `app/providers.tsx`. |
 | `lib/vpoAiAccess.ts` | Quién puede usar VPO AI y en qué rutas aparece el botón. |
-| `lib/vpoAi.ts` | Llamada a Gemini en streaming (SSE), grounding, entrada por audio, TTS. |
+| `lib/vpoAi.ts` | Llamada a Gemini en streaming (SSE), grounding, entrada por audio, TTS, recorte de bloques de archivo. |
+| `lib/vpoAiDocs.ts` | Protocolo `<<<ARCHIVO …>>>`, parser de markdown liviano, escritor XLSX. |
+| `lib/vpoAiFiles.ts` | Arma el PDF o la planilla a partir del bloque y lo devuelve en base64. |
+| `lib/pdf/VpoAiDoc.tsx` | Plantilla del PDF (portada "VPO AI", cuerpo, pie con páginas). |
+| `lib/vpoAiContext.ts` | Contexto de la plataforma: ficha, catálogo y lanzamientos del artista mencionado. |
 | `app/api/ai/chat/route.ts` | `GET` capacidades, `POST` conversación (NDJSON en streaming). |
 | `app/api/ai/tts/route.ts` | Voz de Gemini (solo si está habilitada). |
 | `public/vpo-ai-mark.png` | Letras "VPO" del logo sin el "CORP" (`scripts/generate-vpo-ai-mark.mjs`). |
@@ -153,6 +183,12 @@ llamada a Gemini Flash que ya hace la plataforma.
   recargar o tocar "Nueva" arranca de cero. Se mandan los últimos 12
   turnos como contexto. Las preguntas rápidas sí persisten (en el
   navegador; en la base solo con `VPO_AI_QUESTIONS_DB`).
+- Los PDF y planillas no se guardan en el servidor ni en la base: se
+  generan en la respuesta y viven en la pantalla hasta descargarlos o
+  enviarlos. Los PDF usan la tipografía Helvetica (sin emojis).
+- El contexto de la plataforma reconoce artistas por nombre o alias del
+  padrón (mínimo 3 letras, hasta 2 artistas por pregunta). Si un artista no
+  está cargado, VPO AI responde con criterio general y lo dice.
 - Una respuesta guardada es la última que dio el modelo para esa
   pregunta: si el dato cambió (cifras, fechas, noticias), hay que tocar
   "Actualizar".

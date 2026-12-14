@@ -206,7 +206,12 @@ async function openGeminiStream(
     if (res.status === 404 || (res.status === 400 && /not found|not supported|unsupported model|is not available/i.test(detail))) {
       throw new ModelUnavailableError(`Gemini: el modelo ${model} no está disponible (${res.status}).`);
     }
-    throw new Error(`Gemini API error ${res.status}: ${detail}`);
+    // Saturado (503 "high demand"), cuota (429) o caído (500/502/504): el
+    // modelo no sirve ahora mismo → se prueba el siguiente de la lista.
+    if (res.status === 429 || res.status >= 500) {
+      throw new ModelUnavailableError(`Gemini: ${model} saturado o sin cupo (${res.status}).`);
+    }
+    throw new Error(`Gemini API error ${res.status}: ${detail.slice(0, 300)}`);
   }
   throw new ModelUnavailableError(`Gemini: ${model} no aceptó ninguna configuración de pensamiento.`);
 }

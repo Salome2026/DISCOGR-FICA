@@ -125,7 +125,10 @@ export async function POST(req: NextRequest) {
         }
       } catch (err) {
         if (!req.signal.aborted) {
-          send({ error: err instanceof Error ? err.message : "Error desconocido." });
+          const msg = err instanceof Error ? err.message : "";
+          console.error("[vpo-ai] error:", msg || err);
+          // A la pantalla va un mensaje en castellano, nunca el JSON crudo de la API.
+          send({ error: /saturado|sin cupo|no respondió|no está disponible|high demand|UNAVAILABLE|RESOURCE_EXHAUSTED|Gemini API error/i.test(msg) ? "Los modelos están saturados en este momento. Probá de nuevo en unos segundos." : msg || "Error desconocido." });
         }
       } finally {
         controller.close();

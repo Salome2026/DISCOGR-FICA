@@ -70,9 +70,12 @@ type Turn = {
   question?: string;
   // Archivo que VPO AI entregó con esta respuesta (PDF o planilla), en base64.
   file?: AiFile;
+  // Correo que VPO AI dejó listo: se manda cuando la persona toca "Enviar".
+  mail?: AiMail;
 };
 type AiFile = { kind: "pdf" | "xlsx"; title: string; filename: string; mimeType: string; data: string };
-type Capabilities = { configured: boolean; webSearch: boolean; tts: boolean; questionsDb?: boolean };
+type AiMail = { to: string[]; cc: string[]; subject: string; text: string };
+type Capabilities = { configured: boolean; webSearch: boolean; tts: boolean; questionsDb?: boolean; mail?: boolean };
 
 const PHASE_LABEL: Record<Phase, string> = { idle: "Reposo", listening: "Escucha", processing: "Proceso", speaking: "Voz" };
 
@@ -120,6 +123,19 @@ const STYLES = `
   .vpoai-file-actions button { background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.16); color:#fff; border-radius:999px;
     padding:6px 12px; font-size:12.5px; font-weight:600; cursor:pointer; font-family:inherit; }
   .vpoai-file-actions button:hover { background:rgba(255,255,255,.18); }
+  .vpoai-mail { margin-top:2px; padding:13px 14px; border-radius:14px; background:rgba(255,255,255,.04); border:1px solid rgba(63,198,209,.3); max-width:100%; }
+  .vpoai-mail-head { font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:#3fc6d1; margin-bottom:8px; }
+  .vpoai-mail label { display:block; font-size:11.5px; color:#8a8a92; margin:8px 0 3px; letter-spacing:.04em; }
+  .vpoai-mail input, .vpoai-mail textarea { width:100%; box-sizing:border-box; background:#0d0d10; border:1px solid rgba(255,255,255,.12); color:#fff;
+    border-radius:10px; padding:8px 10px; font-size:14px; font-family:inherit; line-height:1.4; }
+  .vpoai-mail textarea { min-height:160px; resize:vertical; }
+  .vpoai-mail textarea.to { min-height:48px; }
+  .vpoai-mail-foot { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:12px; }
+  .vpoai-mail-foot .send { background:#3fc6d1; color:#07090a; border:0; border-radius:999px; padding:9px 16px; font-size:13.5px; font-weight:700; cursor:pointer; font-family:inherit; }
+  .vpoai-mail-foot .send[disabled] { opacity:.5; cursor:default; }
+  .vpoai-mail-foot .attach { display:flex; align-items:center; gap:6px; font-size:12.5px; color:#c9c9cf; }
+  .vpoai-mail-status { font-size:12.5px; color:#9ad9df; margin-top:8px; white-space:pre-wrap; }
+  .vpoai-mail-status.err { color:#edbab6; }
   .vpoai-feed { position:relative; flex:1; min-height:0; overflow-y:auto; padding: 8px 18px 12px; display:flex; flex-direction:column; gap:14px;
     max-width:760px; width:100%; margin:0 auto; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
   .vpoai-welcome { margin:auto; text-align:center; color:#8e8f95; font-size:14.5px; line-height:1.6; max-width:420px; padding:0 12px; }
@@ -298,6 +314,80 @@ function FileCard({ file }: { file: AiFile }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+// Tarjeta del correo: destinatarios, asunto y texto editables, adjunto
+// opcional (el PDF o planilla de la misma respuesta) y un solo botón que
+// manda todo de una vez, un correo por destinatario.
+function MailCard({ mail, file, enabled }: { mail: AiMail; file?: AiFile; enabled: boolean }) {
+  const [to, setTo] = useState(mail.to.join(", "));
+  const [cc, setCc] = useState(mail.cc.join(", "));
+  const [subject, setSubject] = useState(mail.subject);
+  const [text, setText] = useState(mail.text);
+  const [attach, setAttach] = useState(!!file);
+  const [state, setState] = useState<"draft" | "sending" | "sent" | "error">("draft");
+  const [status, setStatus] = useState<string>("");
+  const recipients = to.split(/[\s,;]+/).filter((s) => /\S+@\S+\.\S+/.test(s));
+  const send = async () => {
+    if (!recipients.length || state === "sending") return;
+    setState("sending");
+    setStatus(`Enviando a ${recipients.length} destinatario${recipients.length === 1 ? "" : "s"}…`);
+    try {
+      const res = await fetch("/api/ai/mail", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          to: recipients,
+          cc: cc.split(/[\s,;]+/).filter(Boolean),
+          subject,
+          text,
+          attachments: attach && file ? [{ filename: file.filename, mimeType: file.mimeType, data: file.data }] : [],
+        }),
+      });
+      const data = (await res.json()) as { sent?: string[]; failed?: { to: string; error: string }[]; error?: string };
+      if (!res.ok || data.error) throw new Error(data.error || `Error ${res.status}`);
+      const failed = data.failed ?? [];
+      setState(failed.length && !(data.sent ?? []).length ? "error" : "sent");
+      setStatus(
+        `Enviados: ${(data.sent ?? []).length}.` +
+          (failed.length ? `\nNo salieron (${failed.length}): ${failed.map((f) => f.to).join(", ")}.` : "") +
+          (attach && file ? ` Con adjunto: ${file.filename}.` : "")
+      );
+    } catch (err) {
+      setState("error");
+      setStatus(err instanceof Error ? err.message : "No se pudo enviar.");
+    }
+  };
+  return (
+    <div className="vpoai-mail">
+      <div className="vpoai-mail-head">Correo listo para enviar</div>
+      <label htmlFor="vpoai-mail-to">Para ({recipients.length})</label>
+      <textarea id="vpoai-mail-to" className="to" value={to} onChange={(e) => setTo(e.target.value)} placeholder="direccion@ejemplo.com, otra@ejemplo.com" disabled={state === "sent"} />
+      {(cc || mail.cc.length > 0) && (
+        <>
+          <label htmlFor="vpoai-mail-cc">CC</label>
+          <input id="vpoai-mail-cc" value={cc} onChange={(e) => setCc(e.target.value)} disabled={state === "sent"} />
+        </>
+      )}
+      <label htmlFor="vpoai-mail-subject">Asunto</label>
+      <input id="vpoai-mail-subject" value={subject} onChange={(e) => setSubject(e.target.value)} disabled={state === "sent"} />
+      <label htmlFor="vpoai-mail-text">Mensaje</label>
+      <textarea id="vpoai-mail-text" value={text} onChange={(e) => setText(e.target.value)} disabled={state === "sent"} />
+      <div className="vpoai-mail-foot">
+        <button type="button" className="send" onClick={() => void send()} disabled={!enabled || !recipients.length || !subject.trim() || !text.trim() || state === "sending" || state === "sent"}>
+          {state === "sent" ? "Enviado" : state === "sending" ? "Enviando…" : `Enviar a todos (${recipients.length})`}
+        </button>
+        {file && (
+          <label className="attach" htmlFor="vpoai-mail-attach">
+            <input id="vpoai-mail-attach" type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} disabled={state === "sent"} />
+            Adjuntar {file.filename}
+          </label>
+        )}
+      </div>
+      {!enabled && <div className="vpoai-mail-status err">El envío de correos no está habilitado en este entorno (faltan GMAIL_USER y GMAIL_APP_PASSWORD para preview). Podés copiar el texto.</div>}
+      {status && <div className={`vpoai-mail-status${state === "error" ? " err" : ""}`}>{status}</div>}
     </div>
   );
 }
@@ -639,6 +729,9 @@ export default function VpoAiPage() {
             } else if (ev.file && typeof ev.file === "object") {
               gotText = true;
               patchTurn(modelId, { file: ev.file as AiFile });
+            } else if (ev.mail && typeof ev.mail === "object") {
+              gotText = true;
+              patchTurn(modelId, { mail: ev.mail as AiMail });
             } else if (typeof ev.error === "string") {
               failed = ev.error;
             }
@@ -925,6 +1018,7 @@ export default function VpoAiPage() {
             <div className="vpoai-who">{t.role === "user" ? "Vos" : "VPO AI"}</div>
             <div className={`vpoai-bubble${t.pending ? " pending" : ""}`}>{t.content}</div>
             {t.file && <FileCard file={t.file} />}
+            {t.mail && <MailCard mail={t.mail} file={t.file} enabled={!!caps?.mail} />}
             {t.role === "model" && t.savedAt && (
               <div className="vpoai-meta">
                 Respuesta guardada · {formatSavedAt(t.savedAt)}

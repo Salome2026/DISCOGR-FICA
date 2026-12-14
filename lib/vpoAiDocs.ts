@@ -16,16 +16,54 @@
 // markdown simple y generador XLSX mínimo (zip sin compresión + XML).
 
 export type VpoAiFileKind = "pdf" | "xlsx";
-export type VpoAiDocument = { kind: VpoAiFileKind; title: string; body: string };
+// "mail": no es un archivo sino un correo para enviar (ver parseMailBody);
+// el título del bloque es el asunto.
+export type VpoAiDocKind = VpoAiFileKind | "mail";
+export type VpoAiDocument = { kind: VpoAiDocKind; title: string; body: string };
+
+const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+
+export function extractEmails(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.match(EMAIL_RE) ?? []) {
+    const e = m.toLowerCase();
+    if (!out.includes(e)) out.push(e);
+  }
+  return out;
+}
+
+// Cuerpo de un bloque mail: líneas iniciales "Para: a@b, c@d" / "CC: ..."
+// (en cualquier orden, opcionales) y después el texto del correo.
+export function parseMailBody(body: string): { to: string[]; cc: string[]; text: string } {
+  const lines = body.replace(/\r/g, "").split("\n");
+  const to: string[] = [];
+  const cc: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const t = lines[i].trim();
+    if (!t) {
+      i++;
+      continue;
+    }
+    const m = /^(para|to|destinatarios?|cc|con copia)\s*:\s*(.*)$/i.exec(t);
+    if (!m) break;
+    const target = /^(cc|con copia)$/i.test(m[1]) ? cc : to;
+    for (const e of extractEmails(m[2])) if (!target.includes(e)) target.push(e);
+    i++;
+  }
+  return { to, cc: cc.filter((e) => !to.includes(e)), text: lines.slice(i).join("\n").trim() };
+}
 
 export const DOC_OPEN = "<<<ARCHIVO";
 export const DOC_CLOSE = "<<<FIN>>>";
 
-export function parseDocHeader(header: string): { kind: VpoAiFileKind; title: string } {
+export function parseDocHeader(header: string): { kind: VpoAiDocKind; title: string } {
   const [rawKind, ...rest] = header.split("|");
   const k = rawKind.trim().toLowerCase();
-  const kind: VpoAiFileKind = k === "xlsx" || k === "excel" || k === "planilla" || k === "csv" ? "xlsx" : "pdf";
-  const title = rest.join("|").trim().replace(/^["“”']+|["“”']+$/g, "") || (kind === "pdf" ? "Documento VPO AI" : "Planilla VPO AI");
+  const kind: VpoAiDocKind =
+    k === "xlsx" || k === "excel" || k === "planilla" || k === "csv" ? "xlsx" : k === "mail" || k === "email" || k === "correo" ? "mail" : "pdf";
+  const title =
+    rest.join("|").trim().replace(/^["“”']+|["“”']+$/g, "") || (kind === "pdf" ? "Documento VPO AI" : kind === "xlsx" ? "Planilla VPO AI" : "Mensaje de VPO Corp");
   return { kind, title: title.slice(0, 120) };
 }
 
@@ -34,7 +72,7 @@ export function parseDocHeader(header: string): { kind: VpoAiFileKind; title: st
 // chunks, así nunca se ve "<<<ARCH" en pantalla ni se pierde un bloque.
 export function createDocSplitter() {
   let tail = "";
-  let doc: { kind: VpoAiFileKind; title: string; body: string } | null = null;
+  let doc: { kind: VpoAiDocKind; title: string; body: string } | null = null;
 
   const partialSuffix = (s: string, marker: string): number => {
     const max = Math.min(s.length, marker.length - 1);

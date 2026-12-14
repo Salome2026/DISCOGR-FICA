@@ -70,6 +70,23 @@ permisos).
   propio (`lib/vpoAiDocs.ts`, sin dependencias nuevas) y lo manda como
   evento `{file}` en base64. El archivo vive en la pantalla hasta que se
   toca "Nueva" o se recarga: hay que descargarlo o enviarlo.
+- **Correos**: si se le pide "mandale un mail a…" (a un contacto, a una
+  lista de municipios, a un artista), VPO AI deja el correo listo en una
+  tarjeta: destinatarios, asunto y texto editables, y un solo botón
+  "Enviar a todos (N)" que manda todo de una vez, un correo individual por
+  destinatario (nadie ve a los demás). Si en la misma respuesta generó un
+  PDF o una planilla, va adjunto (se puede destildar). Nunca se envía nada
+  sin ese toque. Sale por la misma casilla Gmail de las notificaciones de
+  la plataforma (`GMAIL_USER` / `GMAIL_APP_PASSWORD`, igual que
+  `lib/email.ts`), con "responder a" la cuenta de la persona: sin servicio
+  nuevo ni costo. Esas dos variables están cargadas solo para producción:
+  para que funcione en una preview hay que marcarlas también para
+  "Preview" en Vercel. VPO AI no lee la bandeja de entrada (eso
+  necesitaría la API de Gmail con OAuth): si se le pregunta por correos
+  recibidos, lo dice. Protocolo: bloque `<<<ARCHIVO mail|Asunto>>>` con
+  líneas `Para:` / `CC:` y el texto; ver `lib/vpoAiMail.ts` y
+  `app/api/ai/mail/route.ts` (tope 80 destinatarios por tanda, 3 adjuntos
+  de hasta 8 MB).
 - **Contexto de la plataforma**: si en la pregunta (o en los últimos
   turnos) aparece el nombre de un artista del padrón de VPO, el servidor le
   pasa al modelo su ficha (sello, género, estado, redes, notas), su
@@ -118,6 +135,8 @@ conversación ocupe toda la pantalla.
 | `lib/vpoAiDocs.ts` | Protocolo `<<<ARCHIVO …>>>`, parser de markdown liviano, escritor XLSX. |
 | `lib/vpoAiFiles.ts` | Arma el PDF o la planilla a partir del bloque y lo devuelve en base64. |
 | `lib/pdf/VpoAiDoc.tsx` | Plantilla del PDF (portada "VPO AI", cuerpo, pie con páginas). |
+| `lib/vpoAiMail.ts` | Envío de correos (nodemailer, casilla Gmail de la plataforma). |
+| `app/api/ai/mail/route.ts` | `POST` que manda el correo de una tarjeta cuando la persona toca "Enviar". |
 | `lib/vpoAiContext.ts` | Contexto de la plataforma: ficha, catálogo y lanzamientos del artista mencionado. |
 | `app/api/ai/chat/route.ts` | `GET` capacidades, `POST` conversación (NDJSON en streaming). |
 | `app/api/ai/tts/route.ts` | Voz de Gemini (solo si está habilitada). |

@@ -4,6 +4,8 @@ import { canUseVpoAi, vpoAiFirstName } from "@/lib/vpoAiAccess";
 import { vpoAiQuestionsDbEnabled } from "@/lib/vpoAiQuestions";
 import { buildPlatformContext } from "@/lib/vpoAiContext";
 import { renderVpoAiFile } from "@/lib/vpoAiFiles";
+import { parseMailBody } from "@/lib/vpoAiDocs";
+import { vpoAiMailEnabled } from "@/lib/vpoAiMail";
 import {
   streamVpoAiReply,
   vpoAiConfigured,
@@ -37,6 +39,8 @@ export async function GET(req: NextRequest) {
     tts: vpoAiTtsEnabled(),
     // Preguntas frecuentes en la base (opcional); si no, van en el navegador.
     questionsDb: vpoAiQuestionsDbEnabled(),
+    // Envío de correos desde la tarjeta (misma casilla Gmail de la plataforma).
+    mail: vpoAiMailEnabled(),
   });
 }
 
@@ -105,15 +109,21 @@ export async function POST(req: NextRequest) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (ev: VpoAiEvent | { file: Awaited<ReturnType<typeof renderVpoAiFile>> }) =>
+      const send = (ev: VpoAiEvent | { file: Awaited<ReturnType<typeof renderVpoAiFile>> } | { mail: { to: string[]; cc: string[]; subject: string; text: string } }) =>
         controller.enqueue(encoder.encode(JSON.stringify(ev) + "\n"));
       try {
         for await (const ev of streamVpoAiReply({ history, message: message || null, audio, userName, platformContext, signal: req.signal })) {
           if ("document" in ev) {
+            if (ev.document.kind === "mail") {
+              // Correo listo para enviar: viaja como tarjeta, se manda
+              // recién cuando la persona toca "Enviar" (POST /api/ai/mail).
+              send({ mail: { ...parseMailBody(ev.document.body), subject: ev.document.title } });
+              continue;
+            }
             // El bloque del modelo se convierte acá en el archivo real
             // (PDF o XLSX) y viaja en base64 dentro del mismo stream.
             try {
-              send({ file: await renderVpoAiFile(ev.document, userName) });
+              send({ file: await renderVpoAiFile({ ...ev.document, kind: ev.document.kind }, userName) });
             } catch (err) {
               console.error("[vpo-ai] no se pudo generar el archivo:", err);
               send({ error: "No pude generar el archivo; te dejo el contenido como texto." });

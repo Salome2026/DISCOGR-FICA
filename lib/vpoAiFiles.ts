@@ -8,7 +8,7 @@ import { buildXlsx, parseMarkdownLite, parseSheets, safeFilename, type VpoAiDocu
 // o planilla XLSX. Solo del lado del servidor (react-pdf).
 export type VpoAiFile = { kind: "pdf" | "xlsx"; title: string; filename: string; mimeType: string; data: string };
 
-export async function renderVpoAiFile(doc: VpoAiDocument, generatedFor: string | null): Promise<VpoAiFile> {
+export async function renderVpoAiFile(doc: VpoAiDocument & { kind: "pdf" | "xlsx" }, generatedFor: string | null): Promise<VpoAiFile> {
   if (doc.kind === "xlsx") {
     const bytes = buildXlsx(parseSheets(doc.body), doc.title);
     return {

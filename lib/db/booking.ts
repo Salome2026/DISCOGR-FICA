@@ -1,5 +1,6 @@
 import { sql } from "@vercel/postgres";
 import { recordAudit } from "./users";
+import { isZonaId, sugerirZona, type ZonaId } from "@/lib/bookingZonas";
 
 // @vercel/postgres's sql`` typings only accept Primitive (no arrays), even
 // though the underlying driver happily sends a JS array as a real Postgres
@@ -89,6 +90,31 @@ export function ensureBookingSchema(): Promise<void> {
       await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS pais TEXT`;
       await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`;
       await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS archived_by TEXT`;
+
+      // Agenda por zona (CABA / GBA Norte-Sur-Oeste / Interior BA / Provincias /
+      // Países) y seguimiento del vínculo. Todas las columnas son nullable o
+      // con default, así los contactos ya cargados siguen tal cual: la zona de
+      // una fila sin `zona` se sugiere al leer (lib/bookingZonas) y se persiste
+      // la primera vez que alguien la edita. `estado`: las filas que ya
+      // existían son la agenda de contactos activos del módulo → 'Activo';
+      // los nuevos arrancan en 'Sin contactar'.
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS zona TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS tipo TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS organismo TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS cargo TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS ciudad TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS web TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS generos TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS estado TEXT NOT NULL DEFAULT 'Activo'`;
+      await sql`ALTER TABLE booking_contacts ALTER COLUMN estado SET DEFAULT 'Sin contactar'`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS fecha_envio TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS fecha_respuesta TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS ultima_novedad TEXT`;
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS fuente TEXT`;
+      // Clave estable de las filas que entran por importación (data/*.json):
+      // repetir la importación no duplica nada.
+      await sql`ALTER TABLE booking_contacts ADD COLUMN IF NOT EXISTS import_key TEXT`;
+      await sql`CREATE UNIQUE INDEX IF NOT EXISTS booking_contacts_import_key_idx ON booking_contacts (import_key) WHERE import_key IS NOT NULL`;
     })();
   }
   return ready;
@@ -322,27 +348,69 @@ export type BookingContact = {
   observaciones: string | null;
   provincia: string | null;
   pais: string | null;
+  ciudad: string | null;
+  // Zona guardada en la fila; null si nunca se eligió (ver zonaEfectiva).
+  zona: ZonaId | null;
+  // Zona que se muestra: la guardada o, si falta, la sugerida por
+  // ciudad/provincia/país. `zonaSugerida` dice si vino del cálculo.
+  zonaEfectiva: ZonaId | null;
+  zonaSugerida: boolean;
+  tipo: string | null;
+  organismo: string | null;
+  cargo: string | null;
+  web: string | null;
+  generos: string | null;
+  estado: string;
+  fechaEnvio: string | null;
+  fechaRespuesta: string | null;
+  ultimaNovedad: string | null;
+  fuente: string | null;
+  importKey: string | null;
   createdAt: string;
   updatedBy: string | null;
   updatedAt: string | null;
 };
 
+function str(v: unknown): string | null {
+  return typeof v === "string" && v !== "" ? v : null;
+}
+
 function rowToContact(r: Record<string, unknown>): BookingContact {
+  const zona = isZonaId(r.zona) ? r.zona : null;
+  const ciudad = str(r.ciudad);
+  const provincia = str(r.provincia);
+  const pais = str(r.pais);
+  const sugerida = zona ? null : sugerirZona({ ciudad, provincia, pais });
   return {
     id: r.id as string,
     nombre: r.nombre as string,
-    apellido: (r.apellido as string | null) ?? null,
-    venueNombre: (r.venue_nombre as string | null) ?? null,
-    telefono: (r.telefono as string | null) ?? null,
-    whatsapp: (r.whatsapp as string | null) ?? null,
-    instagram: (r.instagram as string | null) ?? null,
-    email: (r.email as string | null) ?? null,
-    observaciones: (r.observaciones as string | null) ?? null,
-    provincia: (r.provincia as string | null) ?? null,
-    pais: (r.pais as string | null) ?? null,
+    apellido: str(r.apellido),
+    venueNombre: str(r.venue_nombre),
+    telefono: str(r.telefono),
+    whatsapp: str(r.whatsapp),
+    instagram: str(r.instagram),
+    email: str(r.email),
+    observaciones: str(r.observaciones),
+    provincia,
+    pais,
+    ciudad,
+    zona,
+    zonaEfectiva: zona ?? sugerida,
+    zonaSugerida: !zona && !!sugerida,
+    tipo: str(r.tipo),
+    organismo: str(r.organismo),
+    cargo: str(r.cargo),
+    web: str(r.web),
+    generos: str(r.generos),
+    estado: str(r.estado) ?? "Sin contactar",
+    fechaEnvio: str(r.fecha_envio),
+    fechaRespuesta: str(r.fecha_respuesta),
+    ultimaNovedad: str(r.ultima_novedad),
+    fuente: str(r.fuente),
+    importKey: str(r.import_key),
     createdAt: r.created_at as string,
-    updatedBy: (r.updated_by as string | null) ?? null,
-    updatedAt: (r.updated_at as string | null) ?? null,
+    updatedBy: str(r.updated_by),
+    updatedAt: str(r.updated_at),
   };
 }
 
@@ -363,18 +431,39 @@ export type NewContact = {
   observaciones: string | null;
   provincia: string | null;
   pais: string | null;
+  ciudad: string | null;
+  zona: ZonaId | null;
+  tipo: string | null;
+  organismo: string | null;
+  cargo: string | null;
+  web: string | null;
+  generos: string | null;
+  estado: string;
+  fechaEnvio: string | null;
+  fechaRespuesta: string | null;
+  ultimaNovedad: string | null;
+  fuente: string | null;
   createdBy: string;
 };
 
+function newContactId(): string {
+  return `contact-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export async function createContact(input: NewContact): Promise<BookingContact> {
   await ensureBookingSchema();
-  const id = `contact-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const id = newContactId();
   const { rows } = await sql`
     INSERT INTO booking_contacts
-      (id, nombre, apellido, venue_nombre, telefono, whatsapp, instagram, email, observaciones, provincia, pais, updated_by, updated_at)
+      (id, nombre, apellido, venue_nombre, telefono, whatsapp, instagram, email, observaciones, provincia, pais,
+       ciudad, zona, tipo, organismo, cargo, web, generos, estado, fecha_envio, fecha_respuesta, ultima_novedad, fuente,
+       updated_by, updated_at)
     VALUES
       (${id}, ${input.nombre}, ${input.apellido}, ${input.venueNombre}, ${input.telefono}, ${input.whatsapp},
-       ${input.instagram}, ${input.email}, ${input.observaciones}, ${input.provincia}, ${input.pais}, ${input.createdBy}, now())
+       ${input.instagram}, ${input.email}, ${input.observaciones}, ${input.provincia}, ${input.pais},
+       ${input.ciudad}, ${input.zona}, ${input.tipo}, ${input.organismo}, ${input.cargo}, ${input.web}, ${input.generos}, ${input.estado},
+       ${input.fechaEnvio}, ${input.fechaRespuesta}, ${input.ultimaNovedad}, ${input.fuente},
+       ${input.createdBy}, now())
     RETURNING *
   `;
   return rowToContact(rows[0]);
@@ -394,12 +483,73 @@ export async function updateContact(id: string, input: NewContact): Promise<Book
       observaciones = ${input.observaciones},
       provincia = ${input.provincia},
       pais = ${input.pais},
+      ciudad = ${input.ciudad},
+      zona = ${input.zona},
+      tipo = ${input.tipo},
+      organismo = ${input.organismo},
+      cargo = ${input.cargo},
+      web = ${input.web},
+      generos = ${input.generos},
+      estado = ${input.estado},
+      fecha_envio = ${input.fechaEnvio},
+      fecha_respuesta = ${input.fechaRespuesta},
+      ultima_novedad = ${input.ultimaNovedad},
+      fuente = ${input.fuente},
       updated_by = ${input.createdBy},
       updated_at = now()
     WHERE id = ${id}
     RETURNING *
   `;
   return rows[0] ? rowToContact(rows[0]) : null;
+}
+
+/** Cambio rápido de estado desde la tarjeta (sin abrir el formulario). */
+export async function setContactEstado(id: string, estado: string, actorEmail: string): Promise<BookingContact | null> {
+  await ensureBookingSchema();
+  const hoy = new Date().toISOString().slice(0, 10);
+  // Al pasar a "Enviado" o a un estado de respuesta se completa la fecha
+  // correspondiente si estaba vacía; nunca se pisa una fecha ya cargada.
+  const { rows } = await sql`
+    UPDATE booking_contacts SET
+      estado = ${estado},
+      fecha_envio = CASE WHEN ${estado} = 'Enviado' THEN COALESCE(fecha_envio, ${hoy}) ELSE fecha_envio END,
+      fecha_respuesta = CASE WHEN ${estado} IN ('Respondió', 'Activo') THEN COALESCE(fecha_respuesta, ${hoy}) ELSE fecha_respuesta END,
+      updated_by = ${actorEmail},
+      updated_at = now()
+    WHERE id = ${id} AND archived_at IS NULL
+    RETURNING *
+  `;
+  return rows[0] ? rowToContact(rows[0]) : null;
+}
+
+export type ImportContact = Omit<NewContact, "createdBy"> & { importKey: string };
+
+/**
+ * Carga contactos desde un archivo del repo (data/*.json). Idempotente por
+ * `import_key`: una fila que ya existe (aun archivada) se deja como está, así
+ * una segunda importación no pisa ediciones ni revive contactos borrados.
+ */
+export async function importContacts(items: ImportContact[], actorEmail: string): Promise<{ inserted: number; skipped: number }> {
+  await ensureBookingSchema();
+  let inserted = 0;
+  for (const c of items) {
+    const { rowCount } = await sql`
+      INSERT INTO booking_contacts
+        (id, nombre, apellido, venue_nombre, telefono, whatsapp, instagram, email, observaciones, provincia, pais,
+         ciudad, zona, tipo, organismo, cargo, web, generos, estado, fecha_envio, fecha_respuesta, ultima_novedad, fuente,
+         import_key, updated_by, updated_at)
+      VALUES
+        (${newContactId()}, ${c.nombre}, ${c.apellido}, ${c.venueNombre}, ${c.telefono}, ${c.whatsapp},
+         ${c.instagram}, ${c.email}, ${c.observaciones}, ${c.provincia}, ${c.pais},
+         ${c.ciudad}, ${c.zona}, ${c.tipo}, ${c.organismo}, ${c.cargo}, ${c.web}, ${c.generos}, ${c.estado},
+         ${c.fechaEnvio}, ${c.fechaRespuesta}, ${c.ultimaNovedad}, ${c.fuente},
+         ${c.importKey}, ${actorEmail}, now())
+      ON CONFLICT (import_key) WHERE import_key IS NOT NULL DO NOTHING
+    `;
+    inserted += rowCount ?? 0;
+  }
+  await recordAudit({ actorEmail, action: "contacts_imported", entityType: "booking_contact", entityId: `import:${items.length}:${inserted}` });
+  return { inserted, skipped: items.length - inserted };
 }
 
 export async function deleteContact(id: string, actorEmail: string): Promise<void> {

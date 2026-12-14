@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { hasPermission, type SessionUser } from "@/lib/permissions";
-import { updateContact, deleteContact } from "@/lib/db/booking";
+import { updateContact, deleteContact, setContactEstado } from "@/lib/db/booking";
+import { parseContactBody } from "@/lib/bookingContactInput";
+import { ESTADOS_CONTACTO } from "@/lib/bookingZonas";
 
 async function sessionUser(): Promise<SessionUser | null> {
   const session = await auth();
@@ -15,35 +17,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   const { id } = await params;
-  const body = await req.json();
-  const { nombre, apellido, venueNombre, telefono, whatsapp, instagram, email, observaciones, provincia, pais } = body as {
-    nombre?: string;
-    apellido?: string | null;
-    venueNombre?: string | null;
-    telefono?: string | null;
-    whatsapp?: string | null;
-    instagram?: string | null;
-    email?: string | null;
-    observaciones?: string | null;
-    provincia?: string | null;
-    pais?: string | null;
-  };
-  if (!nombre) {
-    return NextResponse.json({ error: "El nombre es obligatorio." }, { status: 400 });
+  const body = (await req.json()) as Record<string, unknown>;
+
+  // Cambio rápido de estado desde la tarjeta: { soloEstado: "Respondió" }.
+  if (typeof body.soloEstado === "string") {
+    if (!(ESTADOS_CONTACTO as readonly string[]).includes(body.soloEstado)) {
+      return NextResponse.json({ error: "Estado inválido." }, { status: 400 });
+    }
+    const contact = await setContactEstado(id, body.soloEstado, user.email);
+    if (!contact) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
+    return NextResponse.json({ contact });
   }
-  const contact = await updateContact(id, {
-    nombre,
-    apellido: apellido || null,
-    venueNombre: venueNombre || null,
-    telefono: telefono || null,
-    whatsapp: whatsapp || null,
-    instagram: instagram || null,
-    email: email || null,
-    observaciones: observaciones || null,
-    provincia: provincia || null,
-    pais: pais || null,
-    createdBy: user.email,
-  });
+
+  const parsed = parseContactBody(body, user.email);
+  if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const contact = await updateContact(id, parsed.input);
   if (!contact) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
   return NextResponse.json({ contact });
 }
